@@ -1,0 +1,192 @@
+=== V6 ADAPTIVE LRU BENCHMARK ===
+All timing includes dispatch, monitoring and any migration.
+
+A: Read -> eviction | capacity 16 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                5.88      170.06           0             0.00           5.80           7.51
+Static vector            6.68      149.73           0             0.00           6.40           7.78
+Adaptive V4              4.85      206.20           1             0.95           4.74           7.03
+Phase-aware              4.54      220.28           1             0.85           4.49           6.48
+Adaptive V6              4.73      211.54           1             0.71           4.64           5.05
+V6 speedup vs V4: 1.03x | V6 vs fastest static: 1.24x | validation: MATCH
+
+B: Eviction -> read | capacity 16 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                5.98      167.30           0             0.00           5.90           8.11
+Static vector            6.86      145.85           0             0.00           6.48           9.43
+Adaptive V4              5.04      198.43           2             1.99           4.96           6.12
+Phase-aware              4.53      220.72           2             1.84           4.49           7.31
+Adaptive V6              4.80      208.54           2             1.94           4.63           5.43
+V6 speedup vs V4: 1.05x | V6 vs fastest static: 1.25x | validation: MATCH
+
+C: Alternating long phases | capacity 16 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                5.96      167.84           0             0.00           5.80           9.54
+Static vector            6.51      153.63           0             0.00           6.42           8.32
+Adaptive V4              5.82      171.80           7             4.15           5.75           6.87
+Phase-aware              4.63      216.15           7             5.08           4.50           7.07
+Adaptive V6              4.80      208.46           7             5.21           4.70           6.29
+V6 speedup vs V4: 1.21x | V6 vs fastest static: 1.24x | validation: MATCH
+
+D: Stable mixed | capacity 16 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5               13.21       75.73           0             0.00          13.00          13.53
+Static vector           11.49       87.05           0             0.00          11.29          12.21
+Adaptive V4             13.02       76.82           1             0.90          12.60          14.99
+Phase-aware             12.62       79.23           1             0.99          12.23          13.43
+Adaptive V6             13.21       75.70           1             1.21          12.87          14.94
+V6 speedup vs V4: 0.99x | V6 vs fastest static: 0.87x | validation: MATCH
+
+E: Rapid changes | capacity 16 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                6.07      164.74           0             0.00           5.89           6.22
+Static vector            6.58      152.06           0             0.00           6.43           7.02
+Adaptive V4              6.59      151.73           0             0.00           6.55           6.78
+Phase-aware              4.93      202.71         255            87.32           4.82           5.04
+Adaptive V6              6.26      159.69         255            90.01           6.14           6.41
+V6 speedup vs V4: 1.05x | V6 vs fastest static: 0.97x | validation: MATCH
+
+F: Stable reads | capacity 16 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                3.81      262.47           0             0.00           3.70           3.90
+Static vector            8.30      120.48           0             0.00           8.09           8.52
+Adaptive V4              4.21      237.63           0             0.00           4.17           4.35
+Phase-aware              3.90      256.09           0             0.00           3.86           4.06
+Adaptive V6              4.02      248.72           0             0.00           3.97           4.10
+V6 speedup vs V4: 1.05x | V6 vs fastest static: 0.95x | validation: MATCH
+
+G: Irregular holdout | capacity 16 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                9.69      103.24           0             0.00           9.54          10.89
+Static vector            8.13      122.99           0             0.00           7.96           8.93
+Adaptive V4             10.10       98.97          13             9.98           9.91          11.56
+Phase-aware              8.38      119.28          27            15.90           8.26           9.63
+Adaptive V6              9.06      110.37          27            16.15           8.93          12.56
+V6 speedup vs V4: 1.12x | V6 vs fastest static: 0.90x | validation: MATCH
+
+A: Read -> eviction | capacity 256 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                5.75      173.95           0             0.00           5.64           7.63
+Static vector           79.77       12.54           0             0.00          75.80          99.13
+Adaptive V4              6.11      163.58           0             0.00           5.97           7.90
+Phase-aware              6.04      165.51           0             0.00           5.97           7.92
+Adaptive V6              5.72      174.80           0             0.00           5.65           6.00
+V6 speedup vs V4: 1.07x | V6 vs fastest static: 1.00x | validation: MATCH
+
+B: Eviction -> read | capacity 256 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                5.75      174.03           0             0.00           5.65           5.84
+Static vector           77.13       12.96           0             0.00          75.12          80.08
+Adaptive V4              5.94      168.28           0             0.00           5.91           6.14
+Phase-aware              5.97      167.62           0             0.00           5.85           6.04
+Adaptive V6              5.72      174.92           0             0.00           5.63           5.88
+V6 speedup vs V4: 1.04x | V6 vs fastest static: 1.01x | validation: MATCH
+
+C: Alternating long phases | capacity 256 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                5.77      173.34           0             0.00           5.69           5.90
+Static vector           75.69       13.21           0             0.00          73.84          77.61
+Adaptive V4              6.02      166.10           0             0.00           5.89           6.08
+Phase-aware              6.01      166.46           0             0.00           5.94           6.29
+Adaptive V6              5.79      172.80           0             0.00           5.73           5.92
+V6 speedup vs V4: 1.04x | V6 vs fastest static: 1.00x | validation: MATCH
+
+D: Stable mixed | capacity 256 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5               15.92       62.83           0             0.00          15.53          18.93
+Static vector           66.82       14.97           0             0.00          65.80          70.05
+Adaptive V4             16.35       61.17           0             0.00          16.23          17.40
+Phase-aware             16.46       60.77           0             0.00          16.12          19.90
+Adaptive V6             16.16       61.87           0             0.00          15.70          19.24
+V6 speedup vs V4: 1.01x | V6 vs fastest static: 0.98x | validation: MATCH
+
+E: Rapid changes | capacity 256 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                6.80      147.00           0             0.00           6.75           6.86
+Static vector           75.68       13.21           0             0.00          73.99          77.23
+Adaptive V4              6.92      144.49           0             0.00           6.88           7.04
+Phase-aware              6.92      144.59           0             0.00           6.81           6.98
+Adaptive V6              6.80      147.01           0             0.00           6.77           6.85
+V6 speedup vs V4: 1.02x | V6 vs fastest static: 1.00x | validation: MATCH
+
+F: Stable reads | capacity 256 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                3.57      280.01           0             0.00           3.52           3.65
+Static vector           66.29       15.09           0             0.00          64.70          68.83
+Adaptive V4              3.74      267.58           0             0.00           3.68           3.80
+Phase-aware              3.75      266.99           0             0.00           3.70           3.83
+Adaptive V6              3.55      281.89           0             0.00           3.52           3.68
+V6 speedup vs V4: 1.05x | V6 vs fastest static: 1.01x | validation: MATCH
+
+G: Irregular holdout | capacity 256 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5               10.67       93.69           0             0.00          10.50          11.85
+Static vector           72.46       13.80           0             0.00          69.53          75.52
+Adaptive V4             10.87       92.01           0             0.00          10.78          11.11
+Phase-aware             10.87       91.96           0             0.00          10.67          12.77
+Adaptive V6             10.72       93.25           0             0.00          10.51          13.51
+V6 speedup vs V4: 1.01x | V6 vs fastest static: 1.00x | validation: MATCH
+
+A: Read -> eviction | capacity 8 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                6.45      155.06           0             0.00           6.37           6.49
+Static vector            5.26      190.19           0             0.00           5.07           5.79
+Adaptive V4              4.69      213.40           1             0.74           4.61           4.88
+Phase-aware              4.29      232.87           1             0.66           4.22           4.36
+Adaptive V6              4.50      222.10           1             0.75           4.39           4.59
+V6 speedup vs V4: 1.04x | V6 vs fastest static: 1.17x | validation: MATCH
+
+B: Eviction -> read | capacity 8 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                6.46      154.90           0             0.00           6.39           6.65
+Static vector            5.18      192.96           0             0.00           5.02           6.31
+Adaptive V4              4.85      206.16           2             0.97           4.76           6.86
+Phase-aware              4.30      232.50           2             0.81           4.22           5.44
+Adaptive V6              4.53      220.55           2             0.69           4.46           4.79
+V6 speedup vs V4: 1.07x | V6 vs fastest static: 1.14x | validation: MATCH
+
+C: Alternating long phases | capacity 8 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                6.45      155.05           0             0.00           6.35           7.26
+Static vector            5.15      194.23           0             0.00           5.09           5.69
+Adaptive V4              5.44      183.84           7             1.86           5.39           5.48
+Phase-aware              4.31      231.81           7             1.92           4.24           4.47
+Adaptive V6              4.52      221.30           7             1.53           4.44           4.87
+V6 speedup vs V4: 1.20x | V6 vs fastest static: 1.14x | validation: MATCH
+
+D: Stable mixed | capacity 8 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5               14.95       66.88           0             0.00          14.80          15.01
+Static vector            9.09      109.96           0             0.00           9.05           9.26
+Adaptive V4             10.74       93.09           1             0.62          10.59          10.85
+Phase-aware             10.26       97.45           1             0.48           9.93          10.76
+Adaptive V6             10.75       93.06           1             0.35          10.52          10.89
+V6 speedup vs V4: 1.00x | V6 vs fastest static: 0.85x | validation: MATCH
+
+E: Rapid changes | capacity 8 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                6.50      153.83           0             0.00           6.42           6.55
+Static vector            5.25      190.39           0             0.00           5.10           5.60
+Adaptive V4              7.20      138.96           0             0.00           7.06           7.27
+Phase-aware              4.44      225.01         255            32.57           4.34           4.55
+Adaptive V6              5.68      176.13         255            27.64           5.63           5.82
+V6 speedup vs V4: 1.27x | V6 vs fastest static: 0.93x | validation: MATCH
+
+F: Stable reads | capacity 8 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5                4.93      202.73           0             0.00           4.87           5.08
+Static vector            7.18      139.25           0             0.00           7.12           7.31
+Adaptive V4              5.48      182.60           0             0.00           5.42           5.56
+Phase-aware              5.12      195.12           0             0.00           5.09           5.30
+Adaptive V6              5.31      188.31           0             0.00           5.29           5.41
+V6 speedup vs V4: 1.03x | V6 vs fastest static: 0.93x | validation: MATCH
+
+G: Irregular holdout | capacity 8 | 262144 ops | 10 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us      Min ns/op      Max ns/op
+Static V5               10.28       97.26           0             0.00          10.10          10.32
+Static vector            6.22      160.68           0             0.00           6.17           6.44
+Adaptive V4              9.61      104.06          13             3.38           9.53           9.67
+Phase-aware              7.80      128.28          27             5.55           7.70           7.92
+Adaptive V6              8.09      123.64          27             5.57           8.00           8.21
+V6 speedup vs V4: 1.19x | V6 vs fastest static: 0.77x | validation: MATCH
+ALL BENCHMARK VALIDATIONS MATCHED

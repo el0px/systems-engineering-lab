@@ -1,0 +1,223 @@
+============================================
+      LRU CACHE PERFORMANCE BENCHMARK       
+============================================
+
+============================================
+WORKLOAD: Sequential
+Capacity: 16
+Operations: 100000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         0.26            0.33
+ns/operation                      2.64            3.29
+Million ops/sec                 378.68          303.74
+------------------------------------------------------
+Hit rate:        100.00%
+Evictions:       0
+Checksum:        750000
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         1.25x
+
+============================================
+WORKLOAD: Random Mixed
+Capacity: 16
+Operations: 100000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         1.37            1.10
+ns/operation                     13.72           10.98
+Million ops/sec                  72.88           91.08
+------------------------------------------------------
+Hit rate:        48.50%
+Evictions:       15897
+Checksum:        977728990
+Validation:      MATCH
+Winner:          Vector Cache
+Speedup:         1.25x
+
+============================================
+WORKLOAD: Hot Keys
+Capacity: 16
+Operations: 1000000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         3.66            8.43
+ns/operation                      3.66            8.43
+Million ops/sec                 273.52          118.67
+------------------------------------------------------
+Hit rate:        100.00%
+Evictions:       0
+Checksum:        3900192
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         2.30x
+
+============================================
+WORKLOAD: Continuous Eviction
+Capacity: 16
+Operations: 1000000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                        12.97            4.52
+ns/operation                     12.97            4.52
+Million ops/sec                  77.12          221.25
+------------------------------------------------------
+Hit rate:        N/A
+Evictions:       1000000
+Checksum:        0
+Validation:      MATCH
+Winner:          Vector Cache
+Speedup:         2.87x
+
+============================================
+WORKLOAD: Sequential
+Capacity: 256
+Operations: 100000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         0.27            2.40
+ns/operation                      2.69           24.00
+Million ops/sec                 371.86           41.67
+------------------------------------------------------
+Hit rate:        100.00%
+Evictions:       0
+Checksum:        12742320
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         8.92x
+
+============================================
+WORKLOAD: Random Mixed
+Capacity: 256
+Operations: 100000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         1.76            6.62
+ns/operation                     17.56           66.20
+Million ops/sec                  56.94           15.10
+------------------------------------------------------
+Hit rate:        50.02%
+Evictions:       15000
+Checksum:        992276158
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         3.77x
+
+============================================
+WORKLOAD: Hot Keys
+Capacity: 256
+Operations: 1000000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         3.56           66.05
+ns/operation                      3.56           66.05
+Million ops/sec                 280.51           15.14
+------------------------------------------------------
+Hit rate:        100.00%
+Evictions:       0
+Checksum:        15900921
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         18.53x
+
+============================================
+WORKLOAD: Continuous Eviction
+Capacity: 256
+Operations: 1000000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                        13.08           91.07
+ns/operation                     13.08           91.07
+Million ops/sec                  76.47           10.98
+------------------------------------------------------
+Hit rate:        N/A
+Evictions:       1000000
+Checksum:        0
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         6.96x
+
+============================================
+WORKLOAD: Sequential
+Capacity: 4096
+Operations: 100000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         0.27           40.04
+ns/operation                      2.73          400.36
+Million ops/sec                 365.86            2.50
+------------------------------------------------------
+Hit rate:        100.00%
+Evictions:       0
+Checksum:        202714800
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         146.48x
+
+============================================
+WORKLOAD: Random Mixed
+Capacity: 4096
+Operations: 100000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         1.83           75.95
+ns/operation                     18.31          759.50
+Million ops/sec                  54.61            1.32
+------------------------------------------------------
+Hit rate:        50.01%
+Evictions:       14876
+Checksum:        880859850
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         41.48x
+
+============================================
+WORKLOAD: Hot Keys
+Capacity: 4096
+Operations: 1000000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                         3.74          770.92
+ns/operation                      3.74          770.92
+Million ops/sec                 267.72            1.30
+------------------------------------------------------
+Hit rate:        100.00%
+Evictions:       0
+Checksum:        207913378
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         206.39x
+
+============================================
+WORKLOAD: Continuous Eviction
+Capacity: 4096
+Operations: 1000000
+============================================
+Metric                       LRU Cache    Vector Cache
+------------------------------------------------------
+Time (ms)                        13.07         1182.45
+ns/operation                     13.07         1182.45
+Million ops/sec                  76.51            0.85
+------------------------------------------------------
+Hit rate:        N/A
+Evictions:       1000000
+Checksum:        0
+Validation:      MATCH
+Winner:          LRU Cache
+Speedup:         90.47x
+
+============================================
+         BENCHMARKS COMPLETED               
+============================================

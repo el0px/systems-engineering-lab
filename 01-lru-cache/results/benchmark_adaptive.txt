@@ -1,0 +1,99 @@
+=== V4 ADAPTIVE LRU BENCHMARK ===
+All timing includes dispatch, monitoring and any migration.
+
+A: Read -> eviction | capacity 16 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                6.10      163.86           0             0.00
+Static vector            6.43      155.62           0             0.00
+Adaptive V4              4.87      205.18           1             0.93
+Phase-aware              4.46      224.32           1             3.12
+Adaptive speedup vs fastest static: 1.25x | validation: MATCH
+
+B: Eviction -> read | capacity 16 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                6.11      163.77           0             0.00
+Static vector            6.37      157.02           0             0.00
+Adaptive V4              5.00      199.84           2             2.12
+Phase-aware              4.55      219.74           2             2.00
+Adaptive speedup vs fastest static: 1.22x | validation: MATCH
+
+C: Alternating long phases | capacity 16 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                6.10      163.87           0             0.00
+Static vector            6.53      153.16           0             0.00
+Adaptive V4              5.79      172.62           7             5.96
+Phase-aware              4.56      219.27           7             4.64
+Adaptive speedup vs fastest static: 1.05x | validation: MATCH
+
+D: Stable mixed | capacity 16 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5               13.42       74.50           0             0.00
+Static vector           11.17       89.49           0             0.00
+Adaptive V4             12.51       79.92           1             0.90
+Phase-aware             12.04       83.07           1             0.90
+Adaptive speedup vs fastest static: 0.89x | validation: MATCH
+
+E: Rapid changes | capacity 16 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                6.13      163.00           0             0.00
+Static vector            6.49      154.16           0             0.00
+Adaptive V4              6.59      151.66           0             0.00
+Phase-aware              4.93      202.92         255            90.61
+Adaptive speedup vs fastest static: 0.93x | validation: MATCH
+
+F: Stable reads | capacity 16 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                3.87      258.08           0             0.00
+Static vector            8.45      118.37           0             0.00
+Adaptive V4              4.28      233.74           0             0.00
+Phase-aware              3.94      253.50           0             0.00
+Adaptive speedup vs fastest static: 0.91x | validation: MATCH
+
+A: Read -> eviction | capacity 256 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                5.83      171.41           0             0.00
+Static vector           76.56       13.06           0             0.00
+Adaptive V4              5.93      168.60           0             0.00
+Phase-aware              5.96      167.88           0             0.00
+Adaptive speedup vs fastest static: 0.98x | validation: MATCH
+
+B: Eviction -> read | capacity 256 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                5.89      169.72           0             0.00
+Static vector           76.21       13.12           0             0.00
+Adaptive V4              5.97      167.39           0             0.00
+Phase-aware              5.92      168.83           0             0.00
+Adaptive speedup vs fastest static: 0.99x | validation: MATCH
+
+C: Alternating long phases | capacity 256 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                5.91      169.11           0             0.00
+Static vector           76.46       13.08           0             0.00
+Adaptive V4              5.92      168.78           0             0.00
+Phase-aware              5.94      168.37           0             0.00
+Adaptive speedup vs fastest static: 1.00x | validation: MATCH
+
+D: Stable mixed | capacity 256 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5               16.18       61.79           0             0.00
+Static vector           66.69       14.99           0             0.00
+Adaptive V4             16.72       59.82           0             0.00
+Phase-aware             16.69       59.90           0             0.00
+Adaptive speedup vs fastest static: 0.97x | validation: MATCH
+
+E: Rapid changes | capacity 256 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                6.95      143.86           0             0.00
+Static vector           76.21       13.12           0             0.00
+Adaptive V4              7.05      141.88           0             0.00
+Phase-aware              7.02      142.44           0             0.00
+Adaptive speedup vs fastest static: 0.99x | validation: MATCH
+
+F: Stable reads | capacity 256 | 262144 ops | 8 repeats
+Engine                  ns/op     M ops/s    Switches     Migration us
+Static V5                3.62      276.35           0             0.00
+Static vector           65.26       15.32           0             0.00
+Adaptive V4              3.72      269.16           0             0.00
+Phase-aware              3.72      268.71           0             0.00
+Adaptive speedup vs fastest static: 0.97x | validation: MATCH
+ALL BENCHMARK VALIDATIONS MATCHED

@@ -1,0 +1,13 @@
+[PASS] Capacity 0, seed 42: 100,000 operations; 2008 forced migrations
+[PASS] Capacity 0, seed 2026: 100,000 operations; 2043 forced migrations
+[PASS] Capacity 1, seed 42: 100,000 operations; 2008 forced migrations
+[PASS] Capacity 1, seed 2026: 100,000 operations; 2043 forced migrations
+[PASS] Capacity 3, seed 42: 100,000 operations; 2008 forced migrations
+[PASS] Capacity 3, seed 2026: 100,000 operations; 2043 forced migrations
+[PASS] Capacity 16, seed 42: 100,000 operations; 2008 forced migrations
+[PASS] Capacity 16, seed 2026: 100,000 operations; 2043 forced migrations
+[PASS] Capacity 256, seed 42: 100,000 operations; 2008 forced migrations
+[PASS] Capacity 256, seed 2026: 100,000 operations; 2043 forced migrations
+[PASS] Automatic policy capacity 16: 2 switches, 40,000 operations
+[PASS] Automatic policy capacity 256: 0 switches, 40,000 operations
+ALL ADAPTIVE TESTS PASSED (1,080,000 operations)

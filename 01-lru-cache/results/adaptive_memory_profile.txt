@@ -1,0 +1,24 @@
+=== CACHE MEMORY PROFILE (requested bytes; not RSS) ===
+Workload after prefill: 50k reads, 100k unique puts, 50k reads.
+All heap fields in bytes except allocation/free/switch counts.
+
+Capacity 16
+Engine              Object     Prefill       Final        Peak Allocations       Frees  Bytes alloc.  Switches Remaining
+Static V5              104        1000        1000        1008           0           0             0         0         0
+Static vector           56         128         128         128           0           0             0         0         0
+Adaptive V4             88        1104        1104        1424          39          39          1648         2         0
+Adaptive V6            104        1104        1104        1424          39          39          1648         2         0
+
+Capacity 256
+Engine              Object     Prefill       Final        Peak Allocations       Frees  Bytes alloc.  Switches Remaining
+Static V5              104       14344       14344       14344           0           0             0         0         0
+Static vector           56        2048        2048        2048           0           0             0         0         0
+Adaptive V4             88       14448       14448       14448           0           0             0         0         0
+Adaptive V6            104       14344       14344       14344           0           0             0         0         0
+
+Capacity 4096
+Engine              Object     Prefill       Final        Peak Allocations       Frees  Bytes alloc.  Switches Remaining
+Static V5              104      237304      237304      237304           0           0             0         0         0
+Static vector           56       32768       32768       32768           0           0             0         0         0
+Adaptive V4             88      237408      237408      237408           0           0             0         0         0
+Adaptive V6            104      237304      237304      237304           0           0             0         0         0

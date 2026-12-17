@@ -1,0 +1,88 @@
+cmake_minimum_required(VERSION 3.20)
+project(LRUCacheLab VERSION 1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(CTest)
+option(LRU_ENABLE_SANITIZERS "Enable ASan and UBSan for test executables (Linux GCC/Clang)" OFF)
+option(LRU_BUILD_BENCHMARKS "Build performance and allocation-profile executables" ON)
+option(LRU_BUILD_STATIC_EXPERIMENTS "Build the shared V0/V2/V3/V5 test and benchmark variants" ON)
+
+if(LRU_ENABLE_SANITIZERS AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$"))
+    message(FATAL_ERROR "Sanitizer configuration is supported here on Linux GCC/Clang. Use WSL or turn LRU_ENABLE_SANITIZERS off.")
+endif()
+
+# The original implementations are header-only. Keep their source files unchanged.
+add_library(LRUCache INTERFACE)
+target_include_directories(LRUCache INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+# Reuse the existing generator for a fresh checkout that lacks the snapshot-enabled V5 copy.
+# Never overwrite a generated header already present in the working tree.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/AdaptiveHashCache.hpp")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare_adaptive.py"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        RESULT_VARIABLE generate_result)
+    if(NOT generate_result EQUAL 0 OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/AdaptiveHashCache.hpp")
+        message(FATAL_ERROR "Could not generate AdaptiveHashCache.hpp from FullyRecycledLRUCache.hpp")
+    endif()
+endif()
+
+function(lru_executable name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE LRUCache)
+    if(MSVC)
+        target_compile_options(${name} PRIVATE /W4)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${name} PRIVATE -Wall -Wextra)
+    endif()
+endfunction()
+
+function(lru_test name source)
+    lru_executable(${name} ${source})
+    if(ARGN)
+        target_compile_definitions(${name} PRIVATE ${ARGN})
+    endif()
+    if(LRU_ENABLE_SANITIZERS)
+        target_compile_options(${name} PRIVATE -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_link_options(${name} PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 180)
+    if(LRU_ENABLE_SANITIZERS)
+        set_tests_properties(${name} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=halt_on_error=1")
+    endif()
+endfunction()
+
+function(lru_static_variant suffix)
+    if(BUILD_TESTING)
+        lru_test(CacheTests${suffix} tests/CacheTests.cpp ${ARGN})
+        lru_test(RandomizedTests${suffix} tests/RandomizedTests.cpp ${ARGN})
+    endif()
+    if(LRU_BUILD_BENCHMARKS)
+        lru_executable(CacheBenchmark${suffix} benchmarks/CacheBenchmark.cpp)
+        if(ARGN)
+            target_compile_definitions(CacheBenchmark${suffix} PRIVATE ${ARGN})
+        endif()
+    endif()
+endfunction()
+
+if(LRU_BUILD_STATIC_EXPERIMENTS)
+    lru_static_variant(Pointer)
+    lru_static_variant(Recycled USE_RECYCLED_CACHE)
+    lru_static_variant(Indexed USE_INDEXED_CACHE)
+    lru_static_variant(FullyRecycled USE_FULLY_RECYCLED_CACHE)
+endif()
+
+if(BUILD_TESTING)
+    lru_test(AdaptiveTests tests/AdaptiveTests.cpp)
+    lru_test(AdaptiveV6Tests tests/AdaptiveV6Tests.cpp)
+endif()
+
+if(LRU_BUILD_BENCHMARKS)
+    lru_executable(AdaptiveBenchmark benchmarks/AdaptiveBenchmark.cpp)
+    lru_executable(AdaptiveV6Benchmark benchmarks/AdaptiveV6Benchmark.cpp)
+    lru_executable(AdaptiveMemoryProfile benchmarks/AdaptiveMemoryProfile.cpp)
+endif()

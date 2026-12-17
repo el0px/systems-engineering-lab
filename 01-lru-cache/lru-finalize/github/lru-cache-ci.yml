@@ -1,0 +1,44 @@
+name: LRU Cache CI
+
+on:
+  push:
+    paths:
+      - '01-lru-cache/**'
+      - '.github/workflows/lru-cache-ci.yml'
+  pull_request:
+    paths:
+      - '01-lru-cache/**'
+      - '.github/workflows/lru-cache-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: release
+            config: Release
+            sanitizers: 'OFF'
+            benchmarks: 'ON'
+          - mode: sanitizers
+            config: Debug
+            sanitizers: 'ON'
+            benchmarks: 'OFF'
+    name: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake
+        run: >-
+          cmake -S 01-lru-cache -B build/lru-${{ matrix.mode }}
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DLRU_ENABLE_SANITIZERS=${{ matrix.sanitizers }}
+          -DLRU_BUILD_BENCHMARKS=${{ matrix.benchmarks }}
+      - name: Build
+        run: cmake --build build/lru-${{ matrix.mode }} --parallel 2
+      - name: Run correctness tests
+        run: ctest --test-dir build/lru-${{ matrix.mode }} --output-on-failure

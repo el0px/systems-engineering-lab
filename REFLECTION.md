@@ -30,6 +30,14 @@ Important failure cases include updating an existing key without returning (dupl
 
 The next project is a custom allocator. A fixed-size free-list or pool can make allocation and reclamation costs observable and testable without hiding them behind the cache interface. Its baseline should compare against ordinary `new`/`delete` under identical workloads, reporting time, requested and reserved memory, allocation counts, and fragmentation where relevant. Validate alignment, exhaustion, reuse, and boundary behavior before optimizing. Preserve the LRU project as a stable experimental baseline rather than endlessly retuning the controller on the same traces.
 
-## Personal review before publishing
+## Personal Reflection
 
-This is a technical retrospective drafted from recorded experiments, not a claim about individual experience. Review it and add a short personal note about the C++ concepts you learned, the design decisions you made, and what assistance was used for tests and later variants. Keep claims aligned with the actual code and recorded results.
+I started this project to expand my knowledge of C++ and low-level systems engineering. My goal was not simply to implement an LRU cache, but to understand how architectural decisions affect computational performance and memory efficiency.
+
+Throughout development, I explored pointers, dynamic memory allocation, memory recycling, contiguous storage, and runtime optimization. Rather than settling for a functional implementation, I questioned its limitations and investigated alternative architectures through systematic experimentation.
+
+My interest in adaptive systems led me to explore whether different data structures could be utilized dynamically based on workload characteristics. This introduced a more challenging problem: determining whether the computational benefits of adaptation outweigh the resources required to make those decisions.
+
+The experiments reinforced the importance of benchmarking before drawing conclusions. Theoretical complexity alone cannot fully represent practical performance, particularly when memory allocation, data locality, and architectural overhead are involved.
+
+This project represents the beginning of my exploration into resource-efficient computing. My long-term goal is to design systems that maximize capability while minimizing computational and memory requirements, using experimental evidence to guide architectural decisions.

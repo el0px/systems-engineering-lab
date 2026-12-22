@@ -1,0 +1,33 @@
+# Ignore everything by default
+*
+
+# Project configuration
+!.gitignore
+!CMakeLists.txt
+!README.md
+!ARCHITECTURE.md
+!ROADMAP.md
+!PROJECT_STATE.md
+
+# Headers
+!/include/
+!/include/*.hpp
+!/include/*.cuh
+!/include/*.h
+
+# Source code
+!/src/
+!/src/*.cpp
+!/src/*.cu
+!/src/*.c
+
+# Tests
+!/tests/
+!/tests/*.cpp
+!/tests/*.cu
+
+# Benchmark source code only
+!/benchmarks/
+!/benchmarks/*.cpp
+!/benchmarks/*.cu
+!.gitattributes

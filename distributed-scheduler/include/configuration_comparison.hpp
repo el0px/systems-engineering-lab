@@ -6,6 +6,7 @@
 #include "workload_generator.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -59,9 +60,10 @@ struct FixedDecision {
     bool forced = false;
 };
 
-// Splits the workload so that every selected device takes part. The normal
+// Splits the workload so that every selected device takes part. The session's
 // scheduler decides the shares when its best split already uses all of them.
 inline FixedDecision schedule_fixed(
+    const HeterogeneousRuntime& runtime,
     std::uint64_t iterations,
     std::vector<DeviceProfile> devices,
     unsigned selected
@@ -87,7 +89,7 @@ inline FixedDecision schedule_fixed(
     FixedDecision fixed;
 
     if (active.size() > 1) {
-        fixed.decision = schedule_heterogeneous(iterations, devices, 0.0);
+        fixed.decision = runtime.schedule(iterations, devices, 0.0);
 
         if (std::all_of(active.begin(), active.end(), [&](std::size_t i) {
                 return fixed.decision.allocations[i].iterations > 0;
@@ -153,16 +155,29 @@ inline void run_configuration_comparison(
     const std::function<bool()>& attach,
     const std::string& log_file = "benchmarks/comparison_v1.csv"
 ) {
-    const auto& configurations = compared_configurations();
-
-    auto ready = [&] {
-        unsigned available = 0;
+    auto available = [&] {
+        unsigned mask = 0;
         for (const auto& device : runtime.devices()) {
-            if (device.available()) available |= device_mask(device);
+            if (device.available()) mask |= device_mask(device);
         }
-        return available ==
-            (LOCAL_CPU | LOCAL_GPU | REMOTE_CPU | REMOTE_GPU);
+        return mask;
     };
+
+    // Devices present at the start must stay present for every workload.
+    const unsigned required = available();
+    std::vector<ComparedConfiguration> configurations;
+    std::ptrdiff_t singles = 0;
+
+    for (const auto& configuration : compared_configurations()) {
+        if ((configuration.devices & required) != configuration.devices) {
+            std::cout << "Skipping " << configuration.name
+                      << ": device unavailable\n";
+            continue;
+        }
+
+        configurations.push_back(configuration);
+        singles += std::has_single_bit(configuration.devices);
+    }
 
     const auto parent = std::filesystem::path(log_file).parent_path();
     if (!parent.empty()) std::filesystem::create_directories(parent);
@@ -199,7 +214,7 @@ inline void run_configuration_comparison(
         auto metrics = runtime.execute(iterations,
             [&](std::uint64_t n, const std::vector<DeviceProfile>& devices) {
                 auto fixed = schedule_fixed(
-                    n, devices, configuration.devices);
+                    runtime, n, devices, configuration.devices);
                 forced = fixed.forced;
                 return fixed.decision;
             });
@@ -228,10 +243,10 @@ inline void run_configuration_comparison(
     for (std::uint64_t round = 1;
          round <= warmup_rounds + options.runs; ++round) {
 
-        for (int attempt = 0; !ready(); ++attempt) {
+        for (int attempt = 0; (available() & required) != required; ++attempt) {
             if (attempt == 5) {
                 throw std::runtime_error(
-                    "The comparison needs all four devices");
+                    "A compared device was lost");
             }
             if (attempt > 0) {
                 std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -316,7 +331,7 @@ inline void run_configuration_comparison(
     }
 
     const auto best_single = static_cast<std::size_t>(
-        std::min_element(totals.begin(), totals.begin() + 4) -
+        std::min_element(totals.begin(), totals.begin() + singles) -
         totals.begin());
 
     std::cout << "\n--- Configuration Comparison ---\n"

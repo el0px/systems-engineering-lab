@@ -1,6 +1,7 @@
 #pragma once
 
 #include "calibration.hpp"
+#include "contention_model.hpp"
 #include "heterogeneous_executor.hpp"
 #include "heterogeneous_scheduler.hpp"
 #include "remote_executor.hpp"
@@ -144,6 +145,11 @@ private:
     int worker_fd_ = -1;
     std::uint64_t next_task_id_ = 1;
 
+    // Set only when contention-aware scheduling is on.
+    std::optional<TimingMetric> contention_metric_;
+    NodeContentionModel local_contention_;
+    std::optional<NodeContentionModel> remote_contention_;
+
     static double elapsed(Clock::time_point start) {
         return std::chrono::duration<double, std::milli>(
             Clock::now() - start).count();
@@ -197,6 +203,66 @@ private:
         const auto start = Clock::now();
         auto result = execute_remote_heterogeneous(worker_fd_, task);
         return {result, elapsed(start)};
+    }
+
+    const DeviceProfile* find_device(bool remote, bool gpu) const {
+        for (const auto& device : devices_) {
+            if (device.remote() == remote && device.available() &&
+                (profile_backend(device) != ComputeBackend::CPU) == gpu) {
+                return &device;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // Measures a node through the same calls that execute workloads. A GPU
+    // that fails here is disabled and the node is measured without it.
+    NodeContentionModel calibrate_node(bool remote) {
+        while (true) {
+            const auto* cpu = find_device(remote, false);
+            const auto* gpu = find_device(remote, true);
+            const auto backend =
+                gpu ? profile_backend(*gpu) : ComputeBackend::CPU;
+
+            auto execute = [&](std::uint64_t cpu_n, std::uint64_t gpu_n) {
+                const HeterogeneousTask task{
+                    next_task_id_++, TaskType::SUM_RANGE, 1, cpu_n + gpu_n,
+                    cpu_n, gpu_n ? backend : ComputeBackend::CPU};
+                const auto start = Clock::now();
+                const auto result = remote
+                    ? run_remote(task).result
+                    : execute_heterogeneous(pool_, task, local_gpu_);
+
+                return NodeSample{cpu_n, gpu_n,
+                                  result.cpu_execution_ns / 1e6,
+                                  result.gpu_execution_ns / 1e6,
+                                  elapsed(start)};
+            };
+
+            auto measure = [&] {
+                return fit_node_contention(
+                    sample_node(cpu, gpu, execute),
+                    cpu ? cpu->device() : "", gpu ? gpu->device() : "",
+                    backend, remote);
+            };
+
+            if (!gpu) {
+                return measure();
+            }
+
+            try {
+                return measure();
+            } catch (const RemoteRejection& error) {
+                disable_gpu(true, error.what());
+            } catch (const std::exception& error) {
+                if (remote) {
+                    throw;
+                }
+
+                disable_gpu(false, error.what());
+            }
+        }
     }
 
     // Runs one plan and returns the ranges that still need executing.
@@ -297,6 +363,31 @@ public:
     HeterogeneousRuntime(const HeterogeneousRuntime&) = delete;
     HeterogeneousRuntime& operator=(const HeterogeneousRuntime&) = delete;
 
+    // Schedules from timings measured on the running nodes instead of the
+    // isolated profiles. Later connections are measured as they attach.
+    void enable_contention(TimingMetric metric) {
+        local_contention_ = calibrate_node(false);
+        contention_metric_ = metric;
+
+        if (find_device(true, false) || find_device(true, true)) {
+            try {
+                remote_contention_ = calibrate_node(true);
+            } catch (const std::exception& error) {
+                detach_worker(error.what());
+            }
+        }
+    }
+
+    const NodeContentionModel* contention_model(bool remote) const {
+        if (!contention_metric_) {
+            return nullptr;
+        }
+
+        return remote
+            ? (remote_contention_ ? &*remote_contention_ : nullptr)
+            : &local_contention_;
+    }
+
     // Takes ownership of the socket, including when discovery fails.
     NodeCapabilities attach_worker(int fd) {
         if (worker_fd_ >= 0) {
@@ -334,6 +425,11 @@ public:
                 device.set_available(available);
             }
 
+            if (contention_metric_ && (find_device(true, false) ||
+                                       find_device(true, true))) {
+                remote_contention_ = calibrate_node(true);
+            }
+
             return capabilities;
         } catch (const std::exception& error) {
             detach_worker(error.what());
@@ -349,6 +445,8 @@ public:
             worker_fd_ = -1;
         }
 
+        remote_contention_.reset();
+
         for (auto& device : devices_) {
             if (device.remote()) {
                 device.set_available(false);
@@ -362,23 +460,38 @@ public:
 
     const WorkerGpu& local_gpu() const { return local_gpu_; }
 
+    // The session's scheduler. `devices` is this runtime's list, possibly
+    // with some devices marked unavailable.
+    HeterogeneousDecision schedule(
+        std::uint64_t iterations,
+        const std::vector<DeviceProfile>& devices,
+        double minimum_gain = 0.05
+    ) const {
+        return contention_metric_
+            ? schedule_contention_aware(
+                iterations, devices, local_contention_,
+                remote_contention_ ? &*remote_contention_ : nullptr,
+                *contention_metric_, minimum_gain)
+            : schedule_heterogeneous(iterations, devices, minimum_gain);
+    }
+
     HeterogeneousMetrics execute(std::uint64_t iterations) {
-        return execute(iterations, [](std::uint64_t n, const auto& devices) {
-            return schedule_heterogeneous(n, devices);
+        return execute(iterations, [&](std::uint64_t n, const auto& devices) {
+            return schedule(n, devices);
         });
     }
 
-    // `schedule` makes the first decision. Recovery always uses the normal
+    // `choose` makes the first decision. Recovery always uses the normal
     // scheduler, because the requested devices may be gone.
-    template <typename Schedule>
+    template <typename Choose>
     HeterogeneousMetrics execute(
         std::uint64_t iterations,
-        Schedule&& schedule
+        Choose&& choose
     ) {
         HeterogeneousMetrics metrics;
 
         const auto scheduling_start = Clock::now();
-        HeterogeneousDecision decision = schedule(iterations, devices_);
+        HeterogeneousDecision decision = choose(iterations, devices_);
         auto plan = map_allocations(decision, devices_, 1, next_task_id_);
 
         metrics.scheduling_us = elapsed(scheduling_start) * 1000.0;
@@ -394,7 +507,7 @@ public:
             lost.pop_back();
             ++metrics.recoveries;
 
-            decision = schedule_heterogeneous(
+            decision = schedule(
                 heterogeneous_iterations(range), devices_);
             plan = map_allocations(
                 decision, devices_, range.start, next_task_id_);

@@ -27,8 +27,37 @@ Physical, on the RTX 5070, Ryzen 9 9900X, Ryzen 5 3600 and RX 580, with every su
 
 These short sessions validate the controller. They are not the phase 135.6 benchmark.
 
+## Phase 135.5 evidence
+
+Cause of the slow three-device split, from fixed splits sent to the physical worker:
+
+- The OpenCL kernel took the same time with and without CPU work. Its host-side completion came later by roughly 30 to 45% of the CPU part's duration. Twelve pool threads on twelve logical cores leave none free for the GPU's host thread.
+- The remote CPU alone took about 4.7 ms for 102 million iterations, against about 3 ms in its isolated profile. Idle time is not the reason, because queued back-to-back tasks were equally slow. The reason is not established.
+- The network had a median near 4 ms and a long tail. During one check, ping to the worker rose above 600 ms and then recovered.
+
+On four splits left out of an offline fit, node time error was 37.4% with the isolated profiles, 14.2% with remeasured profiles and 5.9% with the GPU wait added.
+
+Simulated: `contention_model_test` covers fitting, availability and uncertainty on synthetic timings. `heterogeneous_runtime_test` covers calibration with a scripted worker that rejects GPU work or disconnects.
+
+Physical, with CUDA hidden, 1,000 random workloads of 300 million to 1 billion iterations. Each strategy ran every workload in rotating order, in ten sessions that each calibrated once. Times include scheduling, every sum was verified and no session was dropped.
+
+| Strategy | Mean ms, sessions 1-5 | Mean ms, sessions 6-10 |
+|---|---|---|
+| Local CPU, the fastest single device | 8.57 | 8.50 |
+| Isolated profiles (135.4) | 9.72 | 8.82 |
+| Remeasured profiles, 135.4 scheduler | 9.30 | 8.02 |
+| Contention-aware | 7.69 | 7.14 |
+
+- Contention-aware scheduling was 1.115x (95% interval 1.08 to 1.15) and 1.190x (1.16 to 1.22) as fast as the local CPU in total time. It was 1.264x and 1.235x as fast as the 135.4 scheduler, and beat remeasured profiles alone by 1.210x and 1.123x. The added model is worth its complexity in this case.
+- It used the local CPU with the remote GPU, or the local CPU alone, and left the remote CPU idle.
+- In session 1 the network was poor and it was 1% slower than the local CPU. The 135.4 scheduler was 57% slower.
+- These totals exclude calibration, about three seconds per session. At roughly 1 ms saved per workload, that takes around three thousand workloads to recover.
+- With the RTX 5070 available, 400 of 400 mixed workloads ran on it alone in both modes, with the same mean time. The option gives no benefit there and its predictions were worse (MAPE about 30% against 10%).
+
+All 31 CPU test programs passed. Losing a physical worker was not repeated in this mode.
+
 ## Review and next action
 
 Static checks found no remaining original host labels, home paths, supplied LAN address or obvious credentials. This is a pattern-based review. Runtime discovery and logs can still contain machine details. Keep generated data private. The project ignore file is an allowlist. Explicitly allow any future new file types.
 
-Phases 135.1 to 135.4 are complete. Next is phase 135.5, contention-aware scheduling. The no-CUDA result above is its starting case. Phase 135.6 still has to compare against the fastest single device on identical workloads.
+Phases 135.1 to 135.5 are complete. Phase 135.6 still has to compare against the fastest single device on identical workloads.

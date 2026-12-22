@@ -169,7 +169,8 @@ int main() try {
             for (uint64_t size : {uint64_t{4}, uint64_t{999}, n}) {
                 auto m = runtime.execute(size, [&](uint64_t count,
                                                    const auto& devices) {
-                    return schedule_fixed(count, devices, c.devices).decision;
+                    return schedule_fixed(
+                        runtime, count, devices, c.devices).decision;
                 });
                 const unsigned used =
                     (m.local.cpu_iterations ? LOCAL_CPU : 0u) |
@@ -185,7 +186,8 @@ int main() try {
         for (auto& device : devices)
             if (device.remote()) device.set_communication_ms(1e9);
         const auto fixed =
-            schedule_fixed(n, devices, LOCAL_CPU | REMOTE_CPU);
+            schedule_fixed(
+                runtime, n, devices, LOCAL_CPU | REMOTE_CPU);
         require(fixed.forced && fixed.decision.allocations[0].iterations +
                 fixed.decision.allocations[1].iterations == n &&
                 fixed.decision.allocations[1].iterations > 0,
@@ -193,7 +195,7 @@ int main() try {
 
         bool rejected = false;
         devices[1].set_available(false);
-        try { schedule_fixed(n, devices, REMOTE_CPU); }
+        try { schedule_fixed(runtime, n, devices, REMOTE_CPU); }
         catch (const std::runtime_error&) { rejected = true; }
         require(rejected, "Unavailable configuration accepted");
 
@@ -244,6 +246,30 @@ int main() try {
                 m.local.gpu_iterations == 0, "Local GPU fallback failed");
     }
 
+    // Contention-aware scheduling, including a node that fails while it is
+    // being measured and one that loses its GPU there.
+    for (auto fault : {Fault::NONE, Fault::REJECT_GPU, Fault::DISCONNECT}) {
+        ScriptedWorker worker(fault);
+        HeterogeneousRuntime runtime(
+            pool, simulated_gpu(B::CUDA), equal_profiles());
+        runtime.enable_contention(TimingMetric::MEDIAN);
+        require(runtime.contention_model(false), "Local node not measured");
+        bool attached = true;
+        try { runtime.attach_worker(worker.fd()); }
+        catch (const std::exception&) { attached = false; }
+        require(attached == (fault != Fault::DISCONNECT) &&
+                attached == (runtime.contention_model(true) != nullptr),
+                "Wrong worker state after calibration");
+        if (attached)
+            require(runtime.contention_model(true)->gpu.has_value() ==
+                    (fault == Fault::NONE), "Rejected GPU was modelled");
+        for (uint64_t work : {uint64_t{1}, uint64_t{7}, n})
+            require(runtime.execute(work).recoveries == 0, "Recovery");
+        if (attached) runtime.detach_worker("test");
+        require(!runtime.contention_model(true), "Stale remote model");
+        runtime.execute(n);
+    }
+
     {   // The CPU runtime stays the default.
         char name[] = "controller", flag[] = "--heterogeneous",
              other[] = "--static";
@@ -260,6 +286,15 @@ int main() try {
         try { parse_options(2, alone); }
         catch (const std::invalid_argument&) { rejected = true; }
         require(rejected, "--compare accepted without --heterogeneous");
+        char contention[] = "--contention-aware";
+        char* with[] = {name, flag, contention};
+        char* without[] = {name, contention};
+        require(!parse_options(2, argv).contention_aware &&
+                parse_options(3, with).contention_aware, "Contention flag");
+        rejected = false;
+        try { parse_options(2, without); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "Contention accepted without --heterogeneous");
     }
 
     std::cout << "Heterogeneous runtime checks passed (simulated GPUs)\n";

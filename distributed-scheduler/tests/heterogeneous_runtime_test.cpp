@@ -188,6 +188,30 @@ int main() try {
                 m.local.gpu_iterations == 0, "Local GPU fallback failed");
     }
 
+    // Contention-aware scheduling, including a node that fails while it is
+    // being measured and one that loses its GPU there.
+    for (auto fault : {Fault::NONE, Fault::REJECT_GPU, Fault::DISCONNECT}) {
+        ScriptedWorker worker(fault);
+        HeterogeneousRuntime runtime(
+            pool, simulated_gpu(B::CUDA), equal_profiles());
+        runtime.enable_contention(TimingMetric::MEDIAN);
+        require(runtime.contention_model(false), "Local node not measured");
+        bool attached = true;
+        try { runtime.attach_worker(worker.fd()); }
+        catch (const std::exception&) { attached = false; }
+        require(attached == (fault != Fault::DISCONNECT) &&
+                attached == (runtime.contention_model(true) != nullptr),
+                "Wrong worker state after calibration");
+        if (attached)
+            require(runtime.contention_model(true)->gpu.has_value() ==
+                    (fault == Fault::NONE), "Rejected GPU was modelled");
+        for (uint64_t work : {uint64_t{1}, uint64_t{7}, n})
+            require(runtime.execute(work).recoveries == 0, "Recovery");
+        if (attached) runtime.detach_worker("test");
+        require(!runtime.contention_model(true), "Stale remote model");
+        runtime.execute(n);
+    }
+
     {   // The CPU runtime stays the default.
         char name[] = "controller", flag[] = "--heterogeneous",
              other[] = "--static";
@@ -198,6 +222,15 @@ int main() try {
         try { parse_options(3, argv); }
         catch (const std::invalid_argument&) { rejected = true; }
         require(rejected, "Conflicting options accepted");
+        char contention[] = "--contention-aware";
+        char* with[] = {name, flag, contention};
+        char* without[] = {name, contention};
+        require(!parse_options(2, argv).contention_aware &&
+                parse_options(3, with).contention_aware, "Contention flag");
+        rejected = false;
+        try { parse_options(2, without); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "Contention accepted without --heterogeneous");
     }
 
     std::cout << "Heterogeneous runtime checks passed (simulated GPUs)\n";

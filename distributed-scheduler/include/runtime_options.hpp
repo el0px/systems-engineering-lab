@@ -20,6 +20,7 @@ struct ControllerOptions {
     bool reset_learning = false;
     bool mixed = false;
     bool heterogeneous = false;
+    bool contention_aware = false;
 
     LatencyPolicy policy =
         LatencyPolicy::MEDIAN;
@@ -113,6 +114,9 @@ inline ControllerOptions parse_options(
         } else if (flag == "--heterogeneous") {
             options.heterogeneous = true;
 
+        } else if (flag == "--contention-aware") {
+            options.contention_aware = true;
+
         } else if (flag == "--p95") {
             options.policy = LatencyPolicy::P95;
 
@@ -150,6 +154,12 @@ inline ControllerOptions parse_options(
 
         throw std::invalid_argument(
             "Cannot reset learning in static mode"
+        );
+    }
+
+    if (options.contention_aware && !options.heterogeneous) {
+        throw std::invalid_argument(
+            "--contention-aware requires --heterogeneous"
         );
     }
 

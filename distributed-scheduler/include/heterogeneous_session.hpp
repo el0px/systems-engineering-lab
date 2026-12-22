@@ -58,6 +58,22 @@ inline std::vector<DeviceProfile> load_device_profiles(
     return devices;
 }
 
+inline void print_contention(
+    const NodeContentionModel* model,
+    const char* node
+) {
+    if (!model) {
+        return;
+    }
+
+    const auto residual = calculate_statistics(model->residual_ms);
+
+    std::cout << node << " contention: GPU waits for "
+              << model->gpu_wait * 100.0
+              << "% of the CPU time, dispatch and network median="
+              << residual.median << " ms P95=" << residual.p95 << " ms\n";
+}
+
 inline void run_heterogeneous_session(
     ThreadPool& pool,
     const ControllerOptions& options,
@@ -70,12 +86,11 @@ inline void run_heterogeneous_session(
             Clock::now() - start).count();
     };
 
+    const auto metric = options.policy == LatencyPolicy::P95
+        ? TimingMetric::P95 : TimingMetric::MEDIAN;
+
     HeterogeneousRuntime runtime(
-        pool,
-        initialize_local_gpu(),
-        load_device_profiles(
-            options.policy == LatencyPolicy::P95
-                ? TimingMetric::P95 : TimingMetric::MEDIAN));
+        pool, initialize_local_gpu(), load_device_profiles(metric));
 
     auto attach = [&] {
         try {
@@ -88,6 +103,8 @@ inline void run_heterogeneous_session(
                           << device.name << " available="
                           << device.available << '\n';
             }
+
+            print_contention(runtime.contention_model(true), "Remote");
             return true;
         } catch (const std::exception& error) {
             std::cerr << "Continuing without the worker: "
@@ -99,6 +116,11 @@ inline void run_heterogeneous_session(
     std::cout << "--- Heterogeneous Runtime ---\n"
               << "Local CPU pool: " << pool.size() << " threads\n"
               << "Local GPU: " << runtime.local_gpu().capability.name << '\n';
+
+    if (options.contention_aware) {
+        runtime.enable_contention(metric);
+        print_contention(runtime.contention_model(false), "Local");
+    }
 
     attach();
 
@@ -117,8 +139,9 @@ inline void run_heterogeneous_session(
         std::cout << '\n';
     }
 
-    const std::string log_file =
-        "benchmarks/session_heterogeneous_v1.csv";
+    const std::string log_file = options.contention_aware
+        ? "benchmarks/session_heterogeneous_contention_v1.csv"
+        : "benchmarks/session_heterogeneous_v1.csv";
 
     std::filesystem::create_directories("benchmarks");
 

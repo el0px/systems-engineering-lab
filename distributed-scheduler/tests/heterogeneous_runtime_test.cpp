@@ -1,5 +1,6 @@
 // Drives the real runtime against a scripted worker over a socket pair. GPUs
 // here are simulated: this checks control flow and correctness, not speed.
+#include "configuration_comparison.hpp"
 #include "heterogeneous_runtime.hpp"
 #include "runtime_options.hpp"
 
@@ -158,6 +159,61 @@ int main() try {
         runtime.detach_worker("test");
     }
 
+    {   // Each compared configuration uses exactly the devices it names.
+        ScriptedWorker worker(Fault::NONE);
+        HeterogeneousRuntime runtime(
+            pool, simulated_gpu(B::CUDA), equal_profiles());
+        runtime.attach_worker(worker.fd());
+        for (const auto& c : compared_configurations()) {
+            if (c.devices == 0) continue;
+            for (uint64_t size : {uint64_t{4}, uint64_t{999}, n}) {
+                auto m = runtime.execute(size, [&](uint64_t count,
+                                                   const auto& devices) {
+                    return schedule_fixed(count, devices, c.devices).decision;
+                });
+                const unsigned used =
+                    (m.local.cpu_iterations ? LOCAL_CPU : 0u) |
+                    (m.local.gpu_iterations ? LOCAL_GPU : 0u) |
+                    (m.remote.cpu_iterations ? REMOTE_CPU : 0u) |
+                    (m.remote.gpu_iterations ? REMOTE_GPU : 0u);
+                require(used == c.devices, "Wrong devices for configuration");
+            }
+        }
+
+        // A link too slow to be worth using must still be exercised.
+        auto devices = equal_profiles();
+        for (auto& device : devices)
+            if (device.remote()) device.set_communication_ms(1e9);
+        const auto fixed =
+            schedule_fixed(n, devices, LOCAL_CPU | REMOTE_CPU);
+        require(fixed.forced && fixed.decision.allocations[0].iterations +
+                fixed.decision.allocations[1].iterations == n &&
+                fixed.decision.allocations[1].iterations > 0,
+                "Slow remote device was not forced");
+
+        bool rejected = false;
+        devices[1].set_available(false);
+        try { schedule_fixed(n, devices, REMOTE_CPU); }
+        catch (const std::runtime_error&) { rejected = true; }
+        require(rejected, "Unavailable configuration accepted");
+
+        ControllerOptions options;
+        options.iterations = n;
+        options.runs = 3;
+        options.mixed = true;
+        const auto log = (std::filesystem::temp_directory_path() /
+            ("dsched_comparison_" + std::to_string(getpid()))).string();
+        run_configuration_comparison(
+            runtime, options, [] { return false; }, log);
+        std::ifstream input(log);
+        std::string line;
+        int lines = 0;
+        while (std::getline(input, line)) ++lines;
+        std::filesystem::remove(log);
+        require(lines == 31, "Comparison log is incomplete");
+        runtime.detach_worker("test");
+    }
+
     for (auto fault : {Fault::REJECT_GPU, Fault::REJECT_ALL,
                        Fault::DISCONNECT, Fault::SILENT, Fault::CORRUPT}) {
         ScriptedWorker worker(fault);
@@ -198,6 +254,12 @@ int main() try {
         try { parse_options(3, argv); }
         catch (const std::invalid_argument&) { rejected = true; }
         require(rejected, "Conflicting options accepted");
+        char compare[] = "--compare";
+        char* alone[] = {name, compare};
+        rejected = false;
+        try { parse_options(2, alone); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "--compare accepted without --heterogeneous");
     }
 
     std::cout << "Heterogeneous runtime checks passed (simulated GPUs)\n";

@@ -20,6 +20,7 @@ struct ControllerOptions {
     bool reset_learning = false;
     bool mixed = false;
     bool heterogeneous = false;
+    bool compare = false;
 
     LatencyPolicy policy =
         LatencyPolicy::MEDIAN;
@@ -113,6 +114,9 @@ inline ControllerOptions parse_options(
         } else if (flag == "--heterogeneous") {
             options.heterogeneous = true;
 
+        } else if (flag == "--compare") {
+            options.compare = true;
+
         } else if (flag == "--p95") {
             options.policy = LatencyPolicy::P95;
 
@@ -163,6 +167,15 @@ inline ControllerOptions parse_options(
         throw std::invalid_argument(
             "--heterogeneous cannot be combined with "
             "--static, --recalibrate or --reset-learning"
+        );
+    }
+
+    if (options.compare &&
+        (!options.heterogeneous || options.benchmark)) {
+
+        throw std::invalid_argument(
+            "--compare needs --heterogeneous and "
+            "replaces --benchmark"
         );
     }
 

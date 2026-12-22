@@ -57,6 +57,18 @@ cmake --build build-cuda --target controller -j4
 
 The session continues on local devices if the worker is missing or fails. `--probe-every` sets how many workloads pass before a lost worker is retried, and 0 disables retries. `--p95` schedules from P95 instead of median timings. `--checkpoint-every` has no effect, because this mode does not learn online. `--benchmark` compares against the local CPU pool, not the fastest single device. Each workload is appended to `benchmarks/session_heterogeneous_v1.csv`.
 
+## Compare device configurations
+
+`--compare` runs ten configurations on every workload of one sequence: each device alone, each node's CPU and GPU together, both CPUs, both GPUs, all four devices, and the scheduler's own choice.
+
+```bash
+./build-cuda/controller 1000000000 16 --heterogeneous --compare --runs 500 --mixed
+```
+
+All four devices must be available. The order is reshuffled for each workload, and ten unrecorded warmup workloads come first. Reported times are end to end: the scheduling decision, dispatch, network and execution up to the verified sum. Startup is printed separately.
+
+The multi-device configurations always use every device they name. The scheduler chooses the shares if its best split already does so. Otherwise shares follow predicted throughput, and the run is counted as forced. If a device or the worker fails, that workload is left out of the summary for every configuration and counted as discarded. Every run is appended to `benchmarks/comparison_v1.csv`.
+
 ## Benchmark data
 
 Run benchmark programs from the project root. Each writes to benchmarks/. Use

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "benchmark_inputs.hpp"
+#include "configuration_comparison.hpp"
 #include "cuda_backend.hpp"
 #include "heterogeneous_runtime.hpp"
 #include "runtime_options.hpp"
@@ -70,6 +71,8 @@ inline void run_heterogeneous_session(
             Clock::now() - start).count();
     };
 
+    const auto setup_start = Clock::now();
+
     HeterogeneousRuntime runtime(
         pool,
         initialize_local_gpu(),
@@ -115,6 +118,13 @@ inline void run_heterogeneous_session(
         }
 
         std::cout << '\n';
+    }
+
+    std::cout << "Setup time: " << elapsed_since(setup_start) << " ms\n";
+
+    if (options.compare) {
+        run_configuration_comparison(runtime, options, attach);
+        return;
     }
 
     const std::string log_file =

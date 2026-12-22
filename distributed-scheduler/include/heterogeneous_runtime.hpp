@@ -363,10 +363,22 @@ public:
     const WorkerGpu& local_gpu() const { return local_gpu_; }
 
     HeterogeneousMetrics execute(std::uint64_t iterations) {
+        return execute(iterations, [](std::uint64_t n, const auto& devices) {
+            return schedule_heterogeneous(n, devices);
+        });
+    }
+
+    // `schedule` makes the first decision. Recovery always uses the normal
+    // scheduler, because the requested devices may be gone.
+    template <typename Schedule>
+    HeterogeneousMetrics execute(
+        std::uint64_t iterations,
+        Schedule&& schedule
+    ) {
         HeterogeneousMetrics metrics;
 
         const auto scheduling_start = Clock::now();
-        auto decision = schedule_heterogeneous(iterations, devices_);
+        HeterogeneousDecision decision = schedule(iterations, devices_);
         auto plan = map_allocations(decision, devices_, 1, next_task_id_);
 
         metrics.scheduling_us = elapsed(scheduling_start) * 1000.0;

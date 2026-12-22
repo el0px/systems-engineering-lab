@@ -1,0 +1,207 @@
+// Drives the real runtime against a scripted worker over a socket pair. GPUs
+// here are simulated: this checks control flow and correctness, not speed.
+#include "heterogeneous_runtime.hpp"
+#include "runtime_options.hpp"
+
+#include <functional>
+#include <iostream>
+#include <thread>
+
+#include <sys/socket.h>
+
+using B = ComputeBackend;
+using M = MessageType;
+
+enum class Fault { NONE, REJECT_GPU, REJECT_ALL, DISCONNECT, SILENT, CORRUPT };
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+WorkerGpu simulated_gpu(B backend) {
+    return {{backend, "simulated", 1, 1, true}, [](const Task& t) {
+        return GpuMeasurement{
+            {t.id, (t.start + t.end) * (t.end - t.start + 1) / 2, 1}, 1};
+    }};
+}
+
+class ScriptedWorker {
+    int fds_[2]{-1, -1};
+    std::thread thread_;
+
+    static void serve(int fd, Fault fault, bool gpu_available) {
+        ThreadPool pool(2);
+        auto gpu = simulated_gpu(B::OPENCL);
+        gpu.capability.available = gpu_available;
+
+        Message request{};
+        while (recv_message(fd, request)) {
+            Message reply{M::HEARTBEAT, {}};
+            if (request.type == M::DEVICE_REQUEST) {
+                NodeCapabilities node;
+                node.hostname = "scripted";
+                node.devices = {{B::CPU, "cpu", 2, 1, true}, gpu.capability};
+                reply = {M::DEVICE_RESPONSE, serialize_node_capabilities(node)};
+            } else if (request.type == M::HETEROGENEOUS_TASK_REQUEST) {
+                auto task = deserialize_heterogeneous_task(request.payload);
+                if (fault == Fault::DISCONNECT) break;
+                if (fault == Fault::SILENT) continue;
+                if (fault == Fault::REJECT_ALL ||
+                    (fault == Fault::REJECT_GPU &&
+                     heterogeneous_gpu_iterations(task) > 0)) {
+                    reply = {M::ERROR, {}};
+                } else {
+                    auto result = execute_heterogeneous(pool, task, gpu);
+                    if (fault == Fault::CORRUPT) ++result.result;
+                    reply = {M::HETEROGENEOUS_TASK_RESULT,
+                             serialize_heterogeneous_result(result)};
+                }
+            }
+            if (!send_message(fd, reply.type, reply.payload)) break;
+        }
+        close(fd);
+    }
+
+public:
+    explicit ScriptedWorker(Fault fault, bool gpu_available = true) {
+        require(socketpair(AF_UNIX, SOCK_STREAM, 0, fds_) == 0, "socketpair");
+        timeval timeout{0, 200000};
+        require(setsockopt(fds_[0], SOL_SOCKET, SO_RCVTIMEO,
+                           &timeout, sizeof timeout) == 0, "timeout");
+        thread_ = std::thread(serve, fds_[1], fault, gpu_available);
+    }
+    int fd() const { return fds_[0]; }  // Owned by the runtime once attached.
+    ~ScriptedWorker() { thread_.join(); }
+};
+
+// Equal, slow profiles make the scheduler use every available device.
+std::vector<DeviceProfile> equal_profiles() {
+    const std::vector<PerformancePoint> points = {
+        {1000, 1000}, {1000000, 1000000}, {1000000000, 1000000000}};
+    std::vector<DeviceProfile> devices;
+    auto add = [&](const char* name, B backend, bool remote) {
+        devices.emplace_back(
+            DevicePerformanceModel(name, backend_name(backend), points),
+            PredictionModel::PIECEWISE, remote);
+    };
+    add("local-cpu", B::CPU, false);
+    add("remote-cpu", B::CPU, true);
+    add("remote-gpu", B::OPENCL, true);
+    add("local-gpu", B::CUDA, false);
+    return devices;
+}
+
+void test_mapping() {
+    auto devices = equal_profiles();
+    for (int mask = 1; mask < 16; ++mask) {
+        HeterogeneousDecision decision;
+        decision.allocations.resize(4);
+        for (int i = 0; i < 4; ++i) {
+            if (mask & (1 << i)) decision.allocations[i].iterations = 10 + i;
+            decision.total_iterations += decision.allocations[i].iterations;
+        }
+        uint64_t id = 5;
+        auto plan = map_allocations(decision, devices, 100, id);
+        uint64_t cursor = 100;
+        for (const auto& task : {plan.local, plan.remote}) {
+            if (!task) continue;
+            require(task->start == cursor, "Gap or overlap in mapping");
+            cursor = task->end + 1;
+        }
+        require(cursor == 100 + decision.total_iterations, "Lost iterations");
+        require(plan.local.has_value() == ((mask & 9) != 0), "Local node");
+        require(plan.remote.has_value() == ((mask & 6) != 0), "Remote node");
+        if (plan.local)
+            require(plan.local->cpu_iterations ==
+                    decision.allocations[0].iterations, "Local CPU share");
+        if (plan.remote)
+            require(plan.remote->cpu_iterations ==
+                    decision.allocations[1].iterations, "Remote CPU share");
+    }
+}
+
+int main() try {
+    constexpr uint64_t n = 4000000;
+    ThreadPool pool(2);
+    test_mapping();
+
+    {   // All four devices, then loss of the worker between workloads.
+        ScriptedWorker worker(Fault::NONE);
+        HeterogeneousRuntime runtime(
+            pool, simulated_gpu(B::CUDA), equal_profiles());
+        runtime.attach_worker(worker.fd());
+        auto m = runtime.execute(n);
+        require(m.local.cpu_iterations && m.local.gpu_iterations &&
+                m.remote.cpu_iterations && m.remote.gpu_iterations,
+                "Expected all four devices");
+        require(m.recoveries == 0 && m.remote.round_trip_ms > 0 &&
+                m.total_ms > 0, "Unexpected metrics");
+        for (uint64_t small : {1, 2, 3, 4, 5, 999}) runtime.execute(small);
+        runtime.detach_worker("test");
+        m = runtime.execute(n);
+        require(m.remote.cpu_iterations + m.remote.gpu_iterations == 0 &&
+                m.recoveries == 0, "Detached worker was used");
+        ScriptedWorker second(Fault::NONE);
+        runtime.attach_worker(second.fd());
+        require(runtime.execute(n).remote.cpu_iterations > 0, "Reattach");
+        runtime.detach_worker("test");
+    }
+
+    {   // Worker without a GPU, controller without a GPU.
+        ScriptedWorker worker(Fault::NONE, false);
+        HeterogeneousRuntime runtime(pool,
+            {{B::CUDA, "none", 0, 0, false}, {}}, equal_profiles());
+        runtime.attach_worker(worker.fd());
+        auto m = runtime.execute(n);
+        require(m.local.gpu_iterations + m.remote.gpu_iterations == 0 &&
+                m.remote.cpu_iterations > 0, "Unavailable GPU was used");
+        runtime.detach_worker("test");
+    }
+
+    for (auto fault : {Fault::REJECT_GPU, Fault::REJECT_ALL,
+                       Fault::DISCONNECT, Fault::SILENT, Fault::CORRUPT}) {
+        ScriptedWorker worker(fault);
+        HeterogeneousRuntime runtime(
+            pool, simulated_gpu(B::CUDA), equal_profiles());
+        runtime.attach_worker(worker.fd());
+        auto m = runtime.execute(n);
+        require(m.recoveries > 0, "Failure was not recovered");
+        // Only a GPU rejection leaves the rest of the node usable.
+        require(runtime.worker_attached() == (fault == Fault::REJECT_GPU),
+                "Wrong worker state after failure");
+        require((m.remote.cpu_iterations > 0) == (fault == Fault::REJECT_GPU),
+                "Wrong remote work after failure");
+        require(runtime.execute(n).recoveries == 0, "Failed device retried");
+        if (runtime.worker_attached()) runtime.detach_worker("test");
+    }
+
+    {   // Local GPU that works at startup and fails later.
+        int calls = 0;
+        auto gpu = simulated_gpu(B::CUDA);
+        gpu.run = [&calls, run = gpu.run](const Task& t) {
+            if (++calls > 10) throw std::runtime_error("simulated GPU loss");
+            return run(t);
+        };
+        HeterogeneousRuntime runtime(pool, gpu, equal_profiles());
+        auto m = runtime.execute(n);
+        require(m.recoveries == 1 && m.local.cpu_iterations == n &&
+                m.local.gpu_iterations == 0, "Local GPU fallback failed");
+    }
+
+    {   // The CPU runtime stays the default.
+        char name[] = "controller", flag[] = "--heterogeneous",
+             other[] = "--static";
+        char* argv[] = {name, flag, other};
+        require(!parse_options(1, argv).heterogeneous, "Default changed");
+        require(parse_options(2, argv).heterogeneous, "Flag ignored");
+        bool rejected = false;
+        try { parse_options(3, argv); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        require(rejected, "Conflicting options accepted");
+    }
+
+    std::cout << "Heterogeneous runtime checks passed (simulated GPUs)\n";
+} catch (const std::exception& error) {
+    std::cerr << "Error: " << error.what() << '\n';
+    return 1;
+}

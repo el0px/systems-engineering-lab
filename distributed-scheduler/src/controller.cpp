@@ -27,6 +27,7 @@
 #include "session_statistics.hpp"
 #include "session_logger.hpp"
 #include "remote_probe.hpp"
+#include "heterogeneous_session.hpp"
 
 using Clock = std::chrono::steady_clock;
 
@@ -41,7 +42,8 @@ double elapsed_ms(
 
 int connect_worker(
     const char* ip,
-    uint16_t port
+    uint16_t port,
+    int timeout_seconds = 0
 ) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
 
@@ -49,6 +51,23 @@ int connect_worker(
         throw std::runtime_error(
             "Socket creation failed"
         );
+    }
+
+    // Zero keeps the blocking behavior of the CPU runtime.
+    // On Linux the send timeout also bounds connect().
+    if (timeout_seconds > 0) {
+        timeval timeout{timeout_seconds, 0};
+
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
+                       &timeout, sizeof(timeout)) != 0 ||
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO,
+                       &timeout, sizeof(timeout)) != 0) {
+            close(fd);
+
+            throw std::runtime_error(
+                "Socket timeout configuration failed"
+            );
+        }
     }
 
     sockaddr_in address{};
@@ -194,6 +213,16 @@ int main(int argc, char* argv[]) {
         // ==================================
 
         ThreadPool pool(options.local_threads);
+
+        if (options.heterogeneous) {
+            run_heterogeneous_session(pool, options, [] {
+                return connect_worker(
+                    worker_address(), 8080, 2
+                );
+            });
+
+            return 0;
+        }
 
         remote_fd = connect_worker(
             worker_address(),

@@ -2,6 +2,7 @@
 
 #include "network.hpp"
 #include "protocol.hpp"
+#include "heterogeneous_protocol.hpp"
 #include <stdexcept>
 
 inline TaskResult execute_remote(
@@ -40,6 +41,71 @@ inline TaskResult execute_remote(
     if (result.task_id != task.id) {
         throw std::runtime_error("Task ID mismatch");
     }
+
+    return result;
+}
+
+// The worker answered with ERROR. The connection is still in step, unlike a
+// transport failure, so the caller may keep using the node.
+struct RemoteRejection : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+inline Message exchange_message(
+    int socket_fd,
+    MessageType request,
+    const std::vector<uint8_t>& payload,
+    MessageType expected
+) {
+    Message response{};
+
+    if (!send_message(socket_fd, request, payload) ||
+        !recv_message(socket_fd, response)) {
+        throw std::runtime_error(
+            "Worker connection lost or timed out"
+        );
+    }
+
+    if (response.type == MessageType::ERROR) {
+        throw RemoteRejection("Worker rejected the request");
+    }
+
+    if (response.type != expected) {
+        throw std::runtime_error(
+            "Unexpected response type"
+        );
+    }
+
+    return response;
+}
+
+inline NodeCapabilities request_node_capabilities(
+    int socket_fd
+) {
+    return deserialize_node_capabilities(
+        exchange_message(
+            socket_fd,
+            MessageType::DEVICE_REQUEST,
+            {},
+            MessageType::DEVICE_RESPONSE
+        ).payload
+    );
+}
+
+inline HeterogeneousTaskResult execute_remote_heterogeneous(
+    int socket_fd,
+    const HeterogeneousTask& task
+) {
+    auto result = deserialize_heterogeneous_result(
+        exchange_message(
+            socket_fd,
+            MessageType::HETEROGENEOUS_TASK_REQUEST,
+            serialize_heterogeneous_task(task),
+            MessageType::HETEROGENEOUS_TASK_RESULT
+        ).payload
+    );
+
+    validate_result_for_task(task, result);
 
     return result;
 }

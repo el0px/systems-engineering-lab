@@ -19,6 +19,7 @@ struct ControllerOptions {
     bool recalibrate = false;
     bool reset_learning = false;
     bool mixed = false;
+    bool heterogeneous = false;
 
     LatencyPolicy policy =
         LatencyPolicy::MEDIAN;
@@ -109,6 +110,9 @@ inline ControllerOptions parse_options(
         } else if (flag == "--mixed") {
             options.mixed = true;
 
+        } else if (flag == "--heterogeneous") {
+            options.heterogeneous = true;
+
         } else if (flag == "--p95") {
             options.policy = LatencyPolicy::P95;
 
@@ -146,6 +150,19 @@ inline ControllerOptions parse_options(
 
         throw std::invalid_argument(
             "Cannot reset learning in static mode"
+        );
+    }
+
+    // Heterogeneous mode schedules from measured device
+    // profiles and does not learn online yet.
+    if (options.heterogeneous &&
+        (options.static_mode ||
+         options.recalibrate ||
+         options.reset_learning)) {
+
+        throw std::invalid_argument(
+            "--heterogeneous cannot be combined with "
+            "--static, --recalibrate or --reset-learning"
         );
     }
 

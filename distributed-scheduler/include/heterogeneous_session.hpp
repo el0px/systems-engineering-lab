@@ -1,0 +1,267 @@
+#pragma once
+
+#include "benchmark_inputs.hpp"
+#include "cuda_backend.hpp"
+#include "heterogeneous_runtime.hpp"
+#include "runtime_options.hpp"
+#include "session_statistics.hpp"
+#include "workload_generator.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <vector>
+
+// A device without a measured profile is left out. A profile that exists but
+// is malformed, or belongs to another backend, is an error.
+inline std::vector<DeviceProfile> load_device_profiles(
+    TimingMetric metric
+) {
+    struct Slot { const char* variable; const char* backend; bool remote; };
+
+    // Same order as benchmark_inputs().
+    const Slot slots[] = {
+        {"DSCHED_LOCAL_CPU_CSV", "CPU", false},
+        {"DSCHED_REMOTE_CPU_CSV", "CPU", true},
+        {"DSCHED_OPENCL_CSV", "OpenCL", true},
+        {"DSCHED_CUDA_CSV", "CUDA", false}
+    };
+
+    const auto files = benchmark_inputs();
+    std::vector<DeviceProfile> devices;
+
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        if (!std::filesystem::exists(files[i])) {
+            std::cerr << "No profile at " << files[i] << " (set "
+                      << slots[i].variable << "). Device not used.\n";
+            continue;
+        }
+
+        DevicePerformanceModel model(
+            load_benchmark_dataset(files[i]), metric);
+
+        if (model.backend() != slots[i].backend) {
+            throw std::runtime_error(
+                std::string(slots[i].variable) + " holds a " +
+                model.backend() + " profile");
+        }
+
+        const auto selected = validate_device_model(model).selected_model;
+        devices.emplace_back(std::move(model), selected, slots[i].remote);
+    }
+
+    return devices;
+}
+
+inline void run_heterogeneous_session(
+    ThreadPool& pool,
+    const ControllerOptions& options,
+    const std::function<int()>& connect
+) {
+    using Clock = std::chrono::steady_clock;
+
+    auto elapsed_since = [](Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(
+            Clock::now() - start).count();
+    };
+
+    HeterogeneousRuntime runtime(
+        pool,
+        initialize_local_gpu(),
+        load_device_profiles(
+            options.policy == LatencyPolicy::P95
+                ? TimingMetric::P95 : TimingMetric::MEDIAN));
+
+    auto attach = [&] {
+        try {
+            const auto node = runtime.attach_worker(connect());
+
+            std::cout << "Remote: " << node.hostname << '\n';
+
+            for (const auto& device : node.devices) {
+                std::cout << "  " << backend_name(device.backend) << ": "
+                          << device.name << " available="
+                          << device.available << '\n';
+            }
+            return true;
+        } catch (const std::exception& error) {
+            std::cerr << "Continuing without the worker: "
+                      << error.what() << '\n';
+            return false;
+        }
+    };
+
+    std::cout << "--- Heterogeneous Runtime ---\n"
+              << "Local CPU pool: " << pool.size() << " threads\n"
+              << "Local GPU: " << runtime.local_gpu().capability.name << '\n';
+
+    attach();
+
+    std::cout << "Schedulable devices:\n";
+
+    for (const auto& device : runtime.devices()) {
+        std::cout << "  " << device.device() << " available="
+                  << device.available();
+
+        if (device.remote() && device.available()) {
+            std::cout << " overhead="
+                      << device.predict_completion(1) -
+                         device.predict_compute(1) << " ms";
+        }
+
+        std::cout << '\n';
+    }
+
+    const std::string log_file =
+        "benchmarks/session_heterogeneous_v1.csv";
+
+    std::filesystem::create_directories("benchmarks");
+
+    const bool write_header =
+        !std::filesystem::exists(log_file) ||
+        std::filesystem::file_size(log_file) == 0;
+
+    std::ofstream log(log_file, std::ios::app);
+
+    log << std::fixed << std::setprecision(9);
+
+    if (write_header) {
+        log << "session_id,run,iterations,"
+               "local_cpu_iterations,local_gpu_iterations,"
+               "remote_cpu_iterations,remote_gpu_iterations,"
+               "predicted_total_ms,actual_total_ms,"
+               "local_cpu_ms,local_gpu_ms,local_node_ms,"
+               "remote_cpu_ms,remote_gpu_ms,remote_node_ms,"
+               "remote_round_trip_ms,recoveries,scheduling_us,"
+               "local_cpu_baseline_ms\n";
+    }
+
+    const auto session_id =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+
+    WorkloadGenerator generator(options.iterations, options.mixed, 42);
+
+    SessionStatistics statistics;
+    statistics.reserve(options.runs);
+
+    std::uint64_t device_totals[4]{};
+    std::uint64_t recoveries = 0;
+
+    // Failed reconnects back off, since each can block for the timeout.
+    std::uint64_t reconnect_interval = options.probe_every;
+    std::uint64_t reconnect_at = options.probe_every;
+
+    const auto session_start = Clock::now();
+
+    for (std::uint64_t run = 1; run <= options.runs; ++run) {
+        if (!runtime.worker_attached() &&
+            options.probe_every > 0 && run > reconnect_at) {
+
+            reconnect_interval = attach()
+                ? options.probe_every
+                : reconnect_interval * 2;
+
+            reconnect_at = run + reconnect_interval;
+        }
+
+        const bool attached = runtime.worker_attached();
+        const auto iterations = generator.next();
+        const auto metrics = runtime.execute(iterations);
+
+        if (attached && !runtime.worker_attached()) {
+            reconnect_at = run + reconnect_interval;
+        }
+
+        std::optional<double> baseline_ms;
+
+        if (options.benchmark) {
+            const auto start = Clock::now();
+            const auto baseline = execute_parallel(
+                pool, {run, TaskType::SUM_RANGE, 1, iterations});
+
+            baseline_ms = elapsed_since(start);
+
+            if (baseline.result != iterations * (iterations + 1) / 2) {
+                throw std::runtime_error("Baseline verification failed");
+            }
+        }
+
+        const auto& local = metrics.local;
+        const auto& remote = metrics.remote;
+
+        const std::uint64_t shares[] = {
+            local.cpu_iterations, local.gpu_iterations,
+            remote.cpu_iterations, remote.gpu_iterations
+        };
+
+        const bool used_local = shares[0] + shares[1] > 0;
+        const bool used_remote = shares[2] + shares[3] > 0;
+
+        statistics.observe({
+            iterations,
+            used_local && used_remote ? ExecutionMode::DISTRIBUTED
+                : used_remote ? ExecutionMode::REMOTE_ONLY
+                              : ExecutionMode::LOCAL_ONLY,
+            metrics.predicted_ms, metrics.total_ms,
+            metrics.scheduling_us, 0.0, baseline_ms
+        });
+
+        recoveries += metrics.recoveries;
+
+        log << session_id << ',' << run << ',' << iterations;
+
+        for (std::size_t i = 0; i < 4; ++i) {
+            device_totals[i] += shares[i];
+            log << ',' << shares[i];
+        }
+
+        log << ',' << metrics.predicted_ms << ',' << metrics.total_ms
+            << ',' << local.cpu_ms << ',' << local.gpu_ms
+            << ',' << local.node_ms << ',' << remote.cpu_ms
+            << ',' << remote.gpu_ms << ',' << remote.node_ms
+            << ',' << remote.round_trip_ms << ',' << metrics.recoveries
+            << ',' << metrics.scheduling_us << ',';
+
+        if (baseline_ms) {
+            log << *baseline_ms;
+        }
+
+        log << '\n';
+
+        if (run % 100 == 0 || run == options.runs) {
+            std::cout << "[" << run << "/" << options.runs << "] actual="
+                      << metrics.total_ms << " ms | predicted="
+                      << metrics.predicted_ms << " ms\n";
+        }
+    }
+
+    const double wall_ms = elapsed_since(session_start);
+
+    log.flush();
+
+    if (!log) {
+        throw std::runtime_error("Session log write failed");
+    }
+
+    statistics.print(wall_ms);
+
+    const char* names[] = {
+        "Local CPU", "Local GPU", "Remote CPU", "Remote GPU"
+    };
+
+    std::cout << "\n--- Device Shares ---\n";
+
+    for (std::size_t i = 0; i < 4; ++i) {
+        std::cout << names[i] << ": " << device_totals[i]
+                  << " iterations\n";
+    }
+
+    std::cout << "Recovered ranges: " << recoveries
+              << "\nSession log: " << log_file << '\n';
+}

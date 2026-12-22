@@ -15,7 +15,7 @@ target_include_directories(controller PRIVATE include)
 target_include_directories(worker PRIVATE include)
 
 target_compile_options(controller PRIVATE
-    -Wall -Wextra -Wpedantic
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>
 )
 
 target_compile_options(worker PRIVATE
@@ -32,10 +32,27 @@ if(DSCHED_ENABLE_OPENCL)
     target_link_libraries(worker PRIVATE OpenCL::OpenCL)
 endif()
 
+option(DSCHED_ENABLE_CUDA "Enable the local CUDA device on the controller" OFF)
+if(DSCHED_ENABLE_CUDA)
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+        set(CMAKE_CUDA_ARCHITECTURES native)
+    endif()
+    enable_language(CUDA)
+    target_sources(controller PRIVATE src/cuda_backend.cu)
+    # The target predates enable_language, so its CUDA defaults are set here.
+    set_target_properties(controller PROPERTIES
+        CUDA_STANDARD 20
+        CUDA_STANDARD_REQUIRED ON
+        CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}"
+    )
+    target_compile_definitions(controller PRIVATE DSCHED_ENABLE_CUDA=1)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     foreach(name IN ITEMS heterogeneous_executor_test heterogeneous_worker_test
-                          heterogeneous_protocol_test network_test regression_test)
+                          heterogeneous_protocol_test heterogeneous_runtime_test
+                          runtime_test network_test regression_test)
         add_executable(${name} tests/${name}.cpp)
         target_include_directories(${name} PRIVATE include)
         target_link_libraries(${name} PRIVATE Threads::Threads)

@@ -1,0 +1,406 @@
+#pragma once
+
+#include "calibration.hpp"
+#include "heterogeneous_executor.hpp"
+#include "heterogeneous_scheduler.hpp"
+#include "remote_executor.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <future>
+#include <iostream>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <unistd.h>
+
+struct NodePlan {
+    std::optional<HeterogeneousTask> local;
+    std::optional<HeterogeneousTask> remote;
+};
+
+inline ComputeBackend profile_backend(const DeviceProfile& device) {
+    for (auto backend : {ComputeBackend::CPU, ComputeBackend::CUDA,
+                         ComputeBackend::OPENCL}) {
+        if (device.backend() == backend_name(backend)) {
+            return backend;
+        }
+    }
+
+    throw std::invalid_argument("Unknown profile backend");
+}
+
+// Lays the device shares out as one contiguous range starting at `start`:
+// local CPU, local GPU, remote CPU, remote GPU. The node protocol already
+// gives the CPU the front of a node's range and the GPU the rest.
+inline NodePlan map_allocations(
+    const HeterogeneousDecision& decision,
+    const std::vector<DeviceProfile>& devices,
+    std::uint64_t start,
+    std::uint64_t& next_task_id
+) {
+    if (decision.allocations.size() != devices.size()) {
+        throw std::invalid_argument("Allocation and device mismatch");
+    }
+
+    NodePlan plan;
+    std::uint64_t cursor = start;
+
+    for (bool remote : {false, true}) {
+        std::uint64_t cpu = 0;
+        std::uint64_t gpu = 0;
+        auto gpu_backend = ComputeBackend::CPU;
+
+        for (std::size_t i = 0; i < devices.size(); ++i) {
+            const auto share = decision.allocations[i].iterations;
+
+            if (devices[i].remote() != remote || share == 0) {
+                continue;
+            }
+
+            const auto backend = profile_backend(devices[i]);
+
+            if (backend == ComputeBackend::CPU) {
+                cpu += share;
+            } else {
+                gpu += share;
+                gpu_backend = backend;
+            }
+        }
+
+        if (cpu + gpu == 0) {
+            continue;
+        }
+
+        HeterogeneousTask task{
+            next_task_id++, TaskType::SUM_RANGE,
+            cursor, cursor + cpu + gpu - 1, cpu, gpu_backend
+        };
+
+        validate_heterogeneous_task(task);
+        cursor = task.end + 1;
+        (remote ? plan.remote : plan.local) = task;
+    }
+
+    if (cursor - start != decision.total_iterations) {
+        throw std::logic_error("Mapping failed to conserve workload");
+    }
+
+    return plan;
+}
+
+// Completed work on one node. Times from recovery rounds are added, since
+// those rounds run one after another.
+struct NodeMetrics {
+    std::uint64_t cpu_iterations = 0;
+    std::uint64_t gpu_iterations = 0;
+
+    double cpu_ms = 0.0;
+    double gpu_ms = 0.0;
+    double gpu_kernel_ms = 0.0;
+    double node_ms = 0.0;
+    double round_trip_ms = 0.0;
+
+    void add(const HeterogeneousTask& task,
+             const HeterogeneousTaskResult& result,
+             double round_trip = 0.0) {
+        cpu_iterations += task.cpu_iterations;
+        gpu_iterations += heterogeneous_gpu_iterations(task);
+        cpu_ms += result.cpu_execution_ns / 1e6;
+        gpu_ms += result.gpu_execution_ns / 1e6;
+        gpu_kernel_ms += result.gpu_kernel_ns / 1e6;
+        node_ms += result.total_execution_ns / 1e6;
+        round_trip_ms += round_trip;
+    }
+};
+
+struct HeterogeneousMetrics {
+    std::uint64_t result = 0;
+
+    NodeMetrics local;
+    NodeMetrics remote;
+
+    // First dispatch to verified sum, including any recovery.
+    double total_ms = 0.0;
+    double predicted_ms = 0.0;
+    double scheduling_us = 0.0;
+
+    // Ranges that had to be rescheduled after a device or node failed.
+    std::uint64_t recoveries = 0;
+};
+
+class HeterogeneousRuntime {
+private:
+    using Clock = std::chrono::steady_clock;
+
+    ThreadPool& pool_;
+    WorkerGpu local_gpu_;
+    std::vector<DeviceProfile> devices_;
+
+    int worker_fd_ = -1;
+    std::uint64_t next_task_id_ = 1;
+
+    static double elapsed(Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(
+            Clock::now() - start).count();
+    }
+
+    void disable_gpu(bool remote, const char* reason) {
+        std::cerr << (remote ? "Remote" : "Local")
+                  << " GPU disabled: " << reason << '\n';
+
+        for (auto& device : devices_) {
+            if (device.remote() == remote &&
+                profile_backend(device) != ComputeBackend::CPU) {
+                device.set_available(false);
+            }
+        }
+    }
+
+    // A GPU that cannot produce a verified sum must not be scheduled. The
+    // repeats also absorb first-launch cost, which the profiles exclude.
+    void check_local_gpu() {
+        bool usable = local_gpu_.capability.available;
+
+        try {
+            for (int i = 0; usable && i < 10; ++i) {
+                execute_heterogeneous(pool_, {
+                    next_task_id_++, TaskType::SUM_RANGE,
+                    1, 1000000, 0, local_gpu_.capability.backend
+                }, local_gpu_);
+            }
+        } catch (const std::exception& error) {
+            disable_gpu(false, error.what());
+            return;
+        }
+
+        for (auto& device : devices_) {
+            const auto backend = profile_backend(device);
+
+            if (!device.remote() && backend != ComputeBackend::CPU) {
+                device.set_available(
+                    usable && backend == local_gpu_.capability.backend);
+            }
+        }
+    }
+
+    struct RemoteOutcome {
+        HeterogeneousTaskResult result;
+        double round_trip_ms;
+    };
+
+    RemoteOutcome run_remote(const HeterogeneousTask& task) const {
+        const auto start = Clock::now();
+        auto result = execute_remote_heterogeneous(worker_fd_, task);
+        return {result, elapsed(start)};
+    }
+
+    // Runs one plan and returns the ranges that still need executing.
+    std::vector<HeterogeneousTask> run_plan(
+        const NodePlan& plan,
+        HeterogeneousMetrics& metrics
+    ) {
+        std::vector<HeterogeneousTask> lost;
+        std::future<RemoteOutcome> pending;
+
+        if (plan.remote) {
+            pending = std::async(
+                plan.local ? std::launch::async : std::launch::deferred,
+                [this, task = *plan.remote] { return run_remote(task); });
+        }
+
+        if (plan.local) {
+            try {
+                auto result = execute_heterogeneous(
+                    pool_, *plan.local, local_gpu_);
+                metrics.result += result.result;
+                metrics.local.add(*plan.local, result);
+            } catch (const std::exception& error) {
+                // With no GPU share there is no local fallback left.
+                if (heterogeneous_gpu_iterations(*plan.local) == 0) {
+                    throw;
+                }
+
+                disable_gpu(false, error.what());
+                lost.push_back(*plan.local);
+            }
+        }
+
+        if (plan.remote) {
+            try {
+                auto outcome = pending.get();
+                metrics.result += outcome.result.result;
+                metrics.remote.add(*plan.remote, outcome.result,
+                                   outcome.round_trip_ms);
+            } catch (const RemoteRejection& error) {
+                if (heterogeneous_gpu_iterations(*plan.remote) > 0) {
+                    disable_gpu(true, error.what());
+                } else {
+                    detach_worker(error.what());
+                }
+
+                lost.push_back(*plan.remote);
+            } catch (const std::exception& error) {
+                // A late reply could be mistaken for the next one, so the
+                // connection is dropped rather than reused.
+                detach_worker(error.what());
+                lost.push_back(*plan.remote);
+            }
+        }
+
+        return lost;
+    }
+
+public:
+    HeterogeneousRuntime(
+        ThreadPool& pool,
+        WorkerGpu local_gpu,
+        std::vector<DeviceProfile> devices
+    )
+        : pool_(pool),
+          local_gpu_(std::move(local_gpu)),
+          devices_(std::move(devices)) {
+
+        std::set<std::pair<bool, bool>> seen;
+
+        for (auto& device : devices_) {
+            const bool gpu =
+                profile_backend(device) != ComputeBackend::CPU;
+
+            if (!seen.emplace(device.remote(), gpu).second) {
+                throw std::invalid_argument("Duplicate device profile");
+            }
+
+            if (device.remote()) {
+                device.set_available(false);
+            }
+        }
+
+        if (!seen.count({false, false})) {
+            throw std::invalid_argument(
+                "A local CPU profile is required for fallback");
+        }
+
+        check_local_gpu();
+    }
+
+    ~HeterogeneousRuntime() {
+        if (worker_fd_ >= 0) {
+            close(worker_fd_);
+        }
+    }
+
+    HeterogeneousRuntime(const HeterogeneousRuntime&) = delete;
+    HeterogeneousRuntime& operator=(const HeterogeneousRuntime&) = delete;
+
+    // Takes ownership of the socket, including when discovery fails.
+    NodeCapabilities attach_worker(int fd) {
+        if (worker_fd_ >= 0) {
+            detach_worker("replaced by a new connection");
+        }
+
+        worker_fd_ = fd;
+
+        try {
+            auto capabilities = request_node_capabilities(fd);
+
+            std::vector<double> heartbeats;
+
+            for (int i = 0; i < 10; ++i) {
+                heartbeats.push_back(measure_heartbeat(fd));
+            }
+
+            const double overhead =
+                calculate_statistics(heartbeats).median;
+
+            for (auto& device : devices_) {
+                if (!device.remote()) {
+                    continue;
+                }
+
+                bool available = false;
+
+                for (const auto& capability : capabilities.devices) {
+                    if (capability.backend == profile_backend(device)) {
+                        available = capability.available;
+                    }
+                }
+
+                device.set_communication_ms(overhead);
+                device.set_available(available);
+            }
+
+            return capabilities;
+        } catch (const std::exception& error) {
+            detach_worker(error.what());
+            throw;
+        }
+    }
+
+    void detach_worker(const char* reason) {
+        std::cerr << "Worker detached: " << reason << '\n';
+
+        if (worker_fd_ >= 0) {
+            close(worker_fd_);
+            worker_fd_ = -1;
+        }
+
+        for (auto& device : devices_) {
+            if (device.remote()) {
+                device.set_available(false);
+            }
+        }
+    }
+
+    bool worker_attached() const { return worker_fd_ >= 0; }
+
+    const std::vector<DeviceProfile>& devices() const { return devices_; }
+
+    const WorkerGpu& local_gpu() const { return local_gpu_; }
+
+    HeterogeneousMetrics execute(std::uint64_t iterations) {
+        HeterogeneousMetrics metrics;
+
+        const auto scheduling_start = Clock::now();
+        auto decision = schedule_heterogeneous(iterations, devices_);
+        auto plan = map_allocations(decision, devices_, 1, next_task_id_);
+
+        metrics.scheduling_us = elapsed(scheduling_start) * 1000.0;
+        metrics.predicted_ms = decision.predicted_makespan_ms;
+
+        const auto start = Clock::now();
+        auto lost = run_plan(plan, metrics);
+
+        // Every failure removes a device from scheduling and the local CPU
+        // is never removed, so this loop ends.
+        while (!lost.empty()) {
+            const auto range = lost.back();
+            lost.pop_back();
+            ++metrics.recoveries;
+
+            decision = schedule_heterogeneous(
+                heterogeneous_iterations(range), devices_);
+            plan = map_allocations(
+                decision, devices_, range.start, next_task_id_);
+
+            for (const auto& task : run_plan(plan, metrics)) {
+                lost.push_back(task);
+            }
+        }
+
+        metrics.total_ms = elapsed(start);
+
+        if (metrics.result != iterations * (iterations + 1) / 2 ||
+            metrics.local.cpu_iterations + metrics.local.gpu_iterations +
+            metrics.remote.cpu_iterations + metrics.remote.gpu_iterations
+                != iterations) {
+            throw std::runtime_error("Workload verification failed");
+        }
+
+        return metrics;
+    }
+};

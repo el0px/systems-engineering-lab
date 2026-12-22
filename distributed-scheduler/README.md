@@ -1,6 +1,6 @@
 # Distributed scheduler
 
-C++20 lab for scheduling inclusive integer sums across two Linux nodes. The adaptive controller currently dispatches CPU work. The worker also accepts explicit OpenCL and mixed allocations through the version 1 protocol. The integration client exercises those requests. CUDA remains a standalone benchmark backend.
+C++20 lab for scheduling inclusive integer sums across two Linux nodes. By default the controller runs the adaptive CPU runtime. With `--heterogeneous` it schedules across the local CPU, a local CUDA GPU, the remote CPU and a remote OpenCL GPU, and uses only the devices predicted to help.
 
 ## Build on Linux or WSL
 
@@ -44,6 +44,18 @@ For the earlier CPU-only adaptive workload loop run
 ```bash
 ./build/controller 1000000000 16 --runs 1000 --mixed --checkpoint-every 100 --probe-every 25
 ```
+
+## Heterogeneous controller
+
+This mode schedules from measured device profiles, so collect or point to the CSVs described under Benchmark data first. The profiles must match the hardware and thread counts in use. Only the local CPU profile is mandatory. A device without a profile is left out. CUDA support needs nvcc on the PATH.
+
+```bash
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DDSCHED_ENABLE_CUDA=ON
+cmake --build build-cuda --target controller -j4
+./build-cuda/controller 1000000000 16 --heterogeneous --runs 200 --mixed --benchmark
+```
+
+The session continues on local devices if the worker is missing or fails. `--probe-every` sets how many workloads pass before a lost worker is retried, and 0 disables retries. `--p95` schedules from P95 instead of median timings. `--checkpoint-every` has no effect, because this mode does not learn online. `--benchmark` compares against the local CPU pool, not the fastest single device. Each workload is appended to `benchmarks/session_heterogeneous_v1.csv`.
 
 ## Benchmark data
 

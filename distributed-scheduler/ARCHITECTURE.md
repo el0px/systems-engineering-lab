@@ -2,7 +2,24 @@
 
 The existing controller discovers a worker, calibrates local and remote CPU performance or loads a cache, predicts completion costs and selects a split. The runtime tracks communication overhead independently of compute time, probes an idle worker and checkpoints learned state. CPU throughput and network conditions vary by session.
 
-The separate heterogeneous scheduler uses per-device benchmark profiles and model validation. It estimates the slowest active device completion time, including modeled remote overhead. Predicted speedups require end-to-end validation. Same-node CPU/GPU contention and dispatch overhead can change the winning allocation.
+The heterogeneous scheduler uses per-device benchmark profiles and model validation. It estimates the slowest active device completion time, including modeled remote overhead. Predicted speedups require end-to-end validation. Same-node CPU/GPU contention and dispatch overhead can change the winning allocation.
+
+## Heterogeneous controller
+
+`controller --heterogeneous` reuses the controller's connection, thread pool, workload generator and session statistics, then hands scheduling and execution to `HeterogeneousRuntime`. The default CPU path does not change.
+
+1. A local GPU must return verified sums before it becomes schedulable. The worker's DEVICE_RESPONSE decides which remote devices are. The median of ten heartbeats becomes the remote communication cost until the next connection.
+2. Device shares map to one contiguous range in the order local CPU, local GPU, remote CPU, remote GPU. Each node receives at most one task, in the form request 9 already defines.
+3. The remote exchange runs on its own thread while the local node uses `execute_heterogeneous`, the same function the worker uses. Total time runs from first dispatch to verified sum and includes recovery.
+
+| Failure | Response |
+|---|---|
+| Local GPU error | Disable that GPU, reschedule the local node's range |
+| Worker rejects a task with GPU work | Disable the remote GPU, keep the remote CPU |
+| Worker rejects CPU work, disconnects, times out after two seconds, or returns an invalid result | Close the connection, reschedule the remote range |
+| Local CPU error | Stop with an error |
+
+Completed ranges are kept and only lost ranges run again. A timed-out connection is never reused, because a late reply could be read as the answer to a later task. Reconnection attempts back off while the worker stays unreachable. A disabled local GPU stays disabled for the session.
 
 ## Worker contract
 

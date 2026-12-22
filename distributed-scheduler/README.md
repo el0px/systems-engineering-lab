@@ -71,6 +71,23 @@ Configurations that need a missing device are skipped and named. Add `--contenti
 
 The multi-device configurations always use every device they name. The scheduler chooses the shares if its best split already does so. Otherwise shares follow predicted throughput, and the run is counted as forced. If a device or the worker fails, that workload is left out of the summary for every configuration and counted as discarded. Every run is appended to `benchmarks/comparison_v1.csv`.
 
+To repeat the measurements in PROJECT_STATE.md:
+
+1. Collect the four device CSVs as described under Benchmark data and set their variables.
+2. Start the OpenCL worker on the remote machine and set `DSCHED_WORKER_HOST`.
+3. Leave both machines otherwise idle and run one session at a time. Workloads come from a fixed seed, so every session gets the same sequence. Repeat sessions, because network conditions change within minutes.
+
+```bash
+for i in 1 2 3 4 5; do
+    ./build-cuda/controller 1000000000 16 --heterogeneous --compare --mixed --runs 100
+    ./build-cuda/controller 1000000000 16 --heterogeneous --compare --mixed --runs 100 --contention-aware
+    CUDA_VISIBLE_DEVICES= ./build-cuda/controller 1000000000 16 --heterogeneous --compare --mixed --runs 100
+    CUDA_VISIBLE_DEVICES= ./build-cuda/controller 1000000000 16 --heterogeneous --compare --mixed --runs 100 --contention-aware
+done
+```
+
+An empty `CUDA_VISIBLE_DEVICES` hides the local GPU. Each session prints its own summary. To pool sessions, use the `session_id` column of the log.
+
 ## Benchmark data
 
 Run benchmark programs from the project root. Each writes to benchmarks/. Use

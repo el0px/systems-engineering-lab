@@ -56,8 +56,45 @@ Physical, with CUDA hidden, 1,000 random workloads of 300 million to 1 billion i
 
 All 31 CPU test programs passed. Losing a physical worker was not repeated in this mode.
 
+## Phase 135.6 evidence
+
+Physical, with `--compare`: random workloads of 1 to 1 billion iterations, five sessions of 100 for each row group, the same workload sequence every time, configurations in shuffled order. Sessions with and without `--contention-aware` alternated, one at a time. Times are end to end in milliseconds and include scheduling and the network. Every sum was verified and no workload was discarded. Setup is excluded: about 0.3 s, or 3.2 to 3.8 s with contention calibration.
+
+All four devices, isolated profiles:
+
+| Configuration | Mean | Median | P95 | Speed against RTX 5070 alone |
+|---|---|---|---|---|
+| Local CPU | 6.509 | 6.665 | 11.446 | 0.071x |
+| Remote CPU | 29.261 | 30.009 | 46.912 | 0.016x |
+| Local CUDA (fastest single device) | 0.461 | 0.468 | 0.663 | 1.000x |
+| Remote OpenCL | 9.501 | 8.855 | 15.272 | 0.049x |
+| Local CPU and CUDA | 0.638 | 0.632 | 0.823 | 0.723x |
+| Remote CPU and OpenCL | 11.703 | 11.051 | 19.649 | 0.039x |
+| Distributed CPU | 10.309 | 8.989 | 20.796 | 0.045x |
+| Distributed GPU | 5.535 | 4.080 | 12.699 | 0.083x |
+| Distributed, all four | 6.160 | 4.163 | 13.506 | 0.075x |
+| Adaptive | 0.472 | 0.481 | 0.679 | 0.978x |
+
+- Distribution loses for this workload. One network round trip, about 4 ms, exceeds the RTX 5070's time for the largest workload, 0.68 ms.
+- The adaptive scheduler chose the RTX 5070 alone for all 500 workloads. It was about 2% slower than using it directly, partly from roughly 15 us more scheduling time. With `--contention-aware` it made the same choice and measured 0.982x.
+- Two hundred further workloads at fixed sizes of 1, 10, 100 and 1,000 million iterations gave the same result: no configuration using the remote node came close to the RTX 5070.
+- At 1 billion iterations the remote CPU had a median of 46.6 ms, about twice its isolated profile. The cause is not established.
+
+With CUDA hidden, 500 workloads per scheduler, where the local CPU is the fastest single device:
+
+| Adaptive scheduler | Local CPU mean | Adaptive mean | Adaptive median | Adaptive P95 | Speed against local CPU | Range over sessions |
+|---|---|---|---|---|---|---|
+| Isolated profiles | 6.624 | 6.827 | 6.523 | 14.121 | 0.970x | 0.889x to 1.077x |
+| Contention-aware | 6.651 | 7.009 | 6.219 | 11.470 | 0.949x | 0.618x to 1.172x |
+
+- Neither scheduler beat the local CPU in total time. Contention-aware was 1.06x to 1.17x as fast in four sessions and 0.62x in the other, when the network stalled and single workloads took up to 98 ms.
+- For workloads above 600 million iterations it won 150 of 200, with a median of 7.65 ms against 9.74 ms. The rare stalls cost more in total than those wins saved.
+- Phase 135.5 measured a gain of 1.12x to 1.19x on larger workloads (300 million and up). Both results depend on the network at the time, so a gain from distribution is possible but not reliable on this link.
+
+All 31 CPU test programs passed on the merged code. Ordinary desktop programs were running on the controller machine.
+
 ## Review and next action
 
 Static checks found no remaining original host labels, home paths, supplied LAN address or obvious credentials. This is a pattern-based review. Runtime discovery and logs can still contain machine details. Keep generated data private. The project ignore file is an allowlist. Explicitly allow any future new file types.
 
-Phases 135.1 to 135.5 are complete. Phase 135.6 still has to compare against the fastest single device on identical workloads.
+Phases 135.1 to 135.6 are complete. Phase 135.7, online adaptation, is next. The network stalls above are its most useful test case.

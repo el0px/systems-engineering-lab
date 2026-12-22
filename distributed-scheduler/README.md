@@ -55,9 +55,20 @@ cmake --build build-cuda --target controller -j4
 ./build-cuda/controller 1000000000 16 --heterogeneous --runs 200 --mixed --benchmark
 ```
 
-The session continues on local devices if the worker is missing or fails. `--probe-every` sets how many workloads pass before a lost worker is retried, and 0 disables retries. `--p95` schedules from P95 instead of median timings. `--checkpoint-every` has no effect, because this mode does not learn online. `--benchmark` compares against the local CPU pool, not the fastest single device. Each workload is appended to `benchmarks/session_heterogeneous_v1.csv`.
+The session continues on local devices if the worker is missing or fails. `--probe-every` sets how many workloads pass before a lost worker is retried, and 0 disables retries. `--p95` schedules from P95 instead of median timings. `--checkpoint-every` only matters with `--learn`. `--benchmark` compares against the local CPU pool, not the fastest single device. Each workload is appended to `benchmarks/session_heterogeneous_v1.csv`.
 
 Add `--contention-aware` to schedule from timings measured on the running nodes at startup. This accounts for CPU/GPU contention, dispatch cost and network variability. It took about three seconds here, so it suits long sessions where no single device dominates. The device CSVs are still required. These workloads are logged to `benchmarks/session_heterogeneous_contention_v1.csv`.
+
+Add `--learn` to keep refining those timings from every completed workload. It includes `--contention-aware`. The calibration and everything learned are stored per node in `models/`, so later sessions start with a short refresh instead of a calibration, for up to 24 hours.
+
+| Option | Effect with `--learn` |
+|---|---|
+| `--probe-every N` | A device configuration unused for N workloads may be tried on a real one. Also the retry interval for a lost worker. 0 disables both |
+| `--checkpoint-every N` | Save every N workloads, later if saving would cost too much. Always saves at the end |
+| `--reset-learning` | Keep the calibration, drop the learned corrections |
+| `--recalibrate` | Ignore everything saved |
+
+Workloads are logged to `benchmarks/session_heterogeneous_learning_v1.csv`. The files in `models/` contain host names, so keep them private.
 
 ## Compare device configurations
 
@@ -67,7 +78,7 @@ Add `--contention-aware` to schedule from timings measured on the running nodes 
 ./build-cuda/controller 1000000000 16 --heterogeneous --compare --runs 500 --mixed
 ```
 
-Configurations that need a missing device are skipped and named. Add `--contention-aware` to use that scheduler for the split and for the adaptive choice. The order is reshuffled for each workload, and ten unrecorded warmup workloads come first. Reported times are end to end: the scheduling decision, dispatch, network and execution up to the verified sum. Startup is printed separately.
+Configurations that need a missing device are skipped and named. Add `--contention-aware` or `--learn` to use that scheduler for the split and for the adaptive choice. Learning only uses the adaptive runs. The order is reshuffled for each workload, and ten unrecorded warmup workloads come first. Reported times are end to end: the scheduling decision, dispatch, network and execution up to the verified sum, plus any model update. Startup is printed separately.
 
 The multi-device configurations always use every device they name. The scheduler chooses the shares if its best split already does so. Otherwise shares follow predicted throughput, and the run is counted as forced. If a device or the worker fails, that workload is left out of the summary for every configuration and counted as discarded. Every run is appended to `benchmarks/comparison_v1.csv`.
 

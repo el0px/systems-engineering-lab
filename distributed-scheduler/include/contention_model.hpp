@@ -5,6 +5,7 @@
 #include "statistics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -27,6 +28,15 @@ struct NodeSample {
     double wall_ms = 0.0;
 };
 
+// Learned departure of a device from its calibrated time. The identity until
+// online learning changes it.
+struct TimingCorrection {
+    double intercept_ms = 0.0;
+    double slope = 1.0;
+
+    double apply(double ms) const { return intercept_ms + slope * ms; }
+};
+
 // Timing of one node, measured through the path that real tasks take.
 //
 // The GPU kernel does not slow down when the CPU pool is busy, but the host
@@ -44,18 +54,37 @@ struct NodeContentionModel {
     double gpu_wait = 0.0;
     std::vector<double> residual_ms;
 
-    double cpu_time(std::uint64_t iterations) const {
+    // Indexed by [CPU, GPU] and [alone, node's other device also running].
+    std::array<std::array<TimingCorrection, 2>, 2> corrections{};
+
+    // Calibrated times, without corrections.
+    double cpu_baseline(std::uint64_t iterations) const {
         return iterations ? cpu.value().predict_compute(iterations) : 0.0;
     }
 
-    double gpu_time(std::uint64_t cpu_n, std::uint64_t gpu_n) const {
+    double gpu_baseline(std::uint64_t cpu_n, std::uint64_t gpu_n) const {
         return gpu_n ? gpu.value().predict_compute(gpu_n) +
-                       gpu_wait * cpu_time(cpu_n)
+                       gpu_wait * cpu_baseline(cpu_n)
+                     : 0.0;
+    }
+
+    double baseline(std::uint64_t cpu_n, std::uint64_t gpu_n) const {
+        return std::max(cpu_baseline(cpu_n), gpu_baseline(cpu_n, gpu_n));
+    }
+
+    double cpu_time(std::uint64_t cpu_n, std::uint64_t gpu_n = 0) const {
+        return cpu_n ? corrections[0][gpu_n > 0].apply(cpu_baseline(cpu_n))
+                     : 0.0;
+    }
+
+    double gpu_time(std::uint64_t cpu_n, std::uint64_t gpu_n) const {
+        return gpu_n ? corrections[1][cpu_n > 0].apply(
+                           gpu_baseline(cpu_n, gpu_n))
                      : 0.0;
     }
 
     double predict(std::uint64_t cpu_n, std::uint64_t gpu_n) const {
-        return std::max(cpu_time(cpu_n), gpu_time(cpu_n, gpu_n));
+        return std::max(cpu_time(cpu_n, gpu_n), gpu_time(cpu_n, gpu_n));
     }
 };
 
@@ -388,7 +417,7 @@ inline HeterogeneousDecision schedule_contention_aware(
                 : nodes[node]->cpu_time(share);
             allocation.completion_ms = gpu
                 ? nodes[node]->gpu_time(split.cpu, share)
-                : allocation.compute_ms;
+                : nodes[node]->cpu_time(share, split.gpu);
             ++decision.active_devices;
         }
     }

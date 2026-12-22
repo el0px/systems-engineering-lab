@@ -22,6 +22,7 @@ struct ControllerOptions {
     bool heterogeneous = false;
     bool compare = false;
     bool contention_aware = false;
+    bool learn = false;
 
     LatencyPolicy policy =
         LatencyPolicy::MEDIAN;
@@ -121,6 +122,11 @@ inline ControllerOptions parse_options(
         } else if (flag == "--contention-aware") {
             options.contention_aware = true;
 
+        } else if (flag == "--learn") {
+            // Learning corrects the contention model.
+            options.learn = true;
+            options.contention_aware = true;
+
         } else if (flag == "--p95") {
             options.policy = LatencyPolicy::P95;
 
@@ -163,20 +169,23 @@ inline ControllerOptions parse_options(
 
     if (options.contention_aware && !options.heterogeneous) {
         throw std::invalid_argument(
-            "--contention-aware requires --heterogeneous"
+            "--contention-aware and --learn require "
+            "--heterogeneous"
         );
     }
 
-    // Heterogeneous mode schedules from measured device
-    // profiles and does not learn online yet.
+    // Without --learn, heterogeneous mode has no saved
+    // calibration or learning state to discard.
     if (options.heterogeneous &&
         (options.static_mode ||
-         options.recalibrate ||
-         options.reset_learning)) {
+         (!options.learn &&
+          (options.recalibrate ||
+           options.reset_learning)))) {
 
         throw std::invalid_argument(
             "--heterogeneous cannot be combined with "
-            "--static, --recalibrate or --reset-learning"
+            "--static, and needs --learn for "
+            "--recalibrate or --reset-learning"
         );
     }
 

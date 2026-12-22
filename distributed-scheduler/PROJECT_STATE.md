@@ -93,8 +93,47 @@ With CUDA hidden, 500 workloads per scheduler, where the local CPU is the fastes
 
 All 31 CPU test programs passed on the merged code. Ordinary desktop programs were running on the controller machine.
 
+## Phase 135.7 evidence
+
+Simulated: `heterogeneous_learning_test` checks separation of isolated and concurrent estimates, stalls, congestion, expiry and persistence on synthetic timings. In its closed loop, where the local CPU drops to half speed or the remote GPU becomes busy, the learned schedule stayed close to or ahead of one recalibrated for the new conditions. `heterogeneous_runtime_test` covers saved state, returning and broken workers, and a simulated GPU that becomes busy and recovers.
+
+Physical, every sum verified. Speeds are the local CPU's total time divided by the scheduler's, on the same workloads, including scheduling and learning but not setup. In all but the RTX 5070 tests, CUDA was hidden.
+
+Setup, five sessions each: 3.2 to 3.7 s with `--contention-aware`, 0.32 to 0.39 s with `--learn` once a calibration was saved.
+
+Conditions left alone, five alternating pairs of 500 mixed workloads:
+
+| Scheduler | Pooled speed | Range over sessions |
+|---|---|---|
+| Contention-aware | 1.041x | 0.965x to 1.150x |
+| Learning | 1.018x | 0.940x to 1.118x |
+
+- Learning did not improve steady conditions. Trials of idle devices cost 0.3% to 1.9% of the time, and the rest is within the variation between sessions. Eight further sessions through a local relay gave the same picture (0.964x to 1.043x against 0.965x to 1.013x).
+- The network was the limit. Pings to the worker averaged 4 to 7 ms with peaks above 40 ms, and single stalls outweighed many small gains. Learning cannot predict a stall.
+
+CPU load on the controller, 12 busy threads for 4 s in the middle of a session:
+
+| During the load | Pair 1 | Pair 2 |
+|---|---|---|
+| Contention-aware | 0.981x | 1.098x |
+| Learning | 1.095x | 1.221x |
+
+- Learning moved work to the remote GPU while the local CPU was slow, and back afterwards. Two pairs show the behavior but are too few for a precise gain.
+- In the rest of those sessions learning ran at 0.965x to 0.990x, against 0.985x to 0.997x without it.
+- Extra network delay of 15 ms was also injected. The remote node was hardly in use at the time, so this did not test congestion. Physical adaptation to congestion is not demonstrated.
+
+With the RTX 5070:
+
+- 100 workloads with `--compare --learn`: adaptive averaged 0.562 ms and the RTX 5070 alone 0.572 ms. The scheduler used the RTX 5070 alone or with a small local CPU share, and never the remote node.
+- While three other processes used the RTX 5070, it was still the fastest device. Learning kept using it and gave no benefit.
+- In two 300-workload sessions the prediction MAPE was 12.3% and 8.6%, against about 30% for the fixed calibration in phase 135.5.
+
+Worker loss: a relay cut the connection mid-session and accepted new ones again two seconds later. With `--contention-aware` a range in progress was lost and recovered. With `--learn` the remote node was idle at the time, so the loss was noticed about 400 workloads later, on its next use. That range was recovered, the worker reconnected, and it received work again. Both sessions finished all 700 workloads.
+
+All 32 CPU test programs passed, four of them also with address and undefined-behavior sanitizers. The OpenCL worker integration test and the default CPU runtime passed against the physical worker.
+
 ## Review and next action
 
 Static checks found no remaining original host labels, home paths, supplied LAN address or obvious credentials. This is a pattern-based review. Runtime discovery and logs can still contain machine details. Keep generated data private. The project ignore file is an allowlist. Explicitly allow any future new file types.
 
-Phases 135.1 to 135.6 are complete. Phase 135.7, online adaptation, is next. The network stalls above are its most useful test case.
+Phases 135.1 to 135.7 are complete. For this workload the RTX 5070 alone is the best choice, and a reliable gain from the remote node would need a steadier network or a workload with more computation per byte.

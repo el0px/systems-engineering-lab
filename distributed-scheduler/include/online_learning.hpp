@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 
 struct OnlineModelState {
@@ -32,6 +33,45 @@ struct LearningUpdate {
 
     bool accepted;
 };
+
+// One recursive least squares step for the model
+// y = h0 * intercept + h1 * slope. Returns nothing when
+// the gain is undefined. The caller validates the result.
+inline std::optional<OnlineModelState> rls_step(
+    const OnlineModelState& state,
+    double h0,
+    double h1,
+    double residual
+) {
+    double px0 = state.p00 * h0 + state.p01 * h1;
+    double px1 = state.p01 * h0 + state.p11 * h1;
+
+    double denominator =
+        state.forgetting_factor +
+        h0 * px0 + h1 * px1;
+
+    if (!std::isfinite(denominator) ||
+        denominator <= 0.0) {
+        return std::nullopt;
+    }
+
+    double k0 = px0 / denominator;
+    double k1 = px1 / denominator;
+
+    OnlineModelState next = state;
+
+    next.intercept += k0 * residual;
+    next.slope += k1 * residual;
+
+    next.p00 = (state.p00 - k0 * px0) /
+               state.forgetting_factor;
+    next.p01 = (state.p01 - k0 * px1) /
+               state.forgetting_factor;
+    next.p11 = (state.p11 - k1 * px1) /
+               state.forgetting_factor;
+
+    return next;
+}
 
 class OnlineLinearModel {
 private:
@@ -136,40 +176,13 @@ public:
             false
         };
 
-        double px0 =
-            state.p00 + state.p01 * x;
+        auto step = rls_step(state, 1.0, x, residual);
 
-        double px1 =
-            state.p01 + state.p11 * x;
-
-        double denominator =
-            state.forgetting_factor +
-            px0 + x * px1;
-
-        if (!std::isfinite(denominator) ||
-            denominator <= 0.0) {
+        if (!step) {
             return result;
         }
 
-        double k0 = px0 / denominator;
-        double k1 = px1 / denominator;
-
-        OnlineModelState candidate = state;
-
-        candidate.intercept += k0 * residual;
-        candidate.slope += k1 * residual;
-
-        candidate.p00 =
-            (state.p00 - k0 * px0) /
-            state.forgetting_factor;
-
-        candidate.p01 =
-            (state.p01 - k0 * px1) /
-            state.forgetting_factor;
-
-        candidate.p11 =
-            (state.p11 - k1 * px1) /
-            state.forgetting_factor;
+        OnlineModelState candidate = *step;
 
         ++candidate.observations;
 

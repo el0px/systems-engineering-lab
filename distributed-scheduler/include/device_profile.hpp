@@ -176,6 +176,10 @@ public:
         return low;
     }
 
+    const std::vector<PerformancePoint>& points() const {
+        return envelope_;
+    }
+
     std::uint64_t max_iterations() const {
         return envelope_.back().iterations;
     }

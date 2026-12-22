@@ -33,7 +33,20 @@ At startup, and again whenever a worker attaches, each node runs CPU-only, GPU-o
 
 The scheduler enumerates node and CPU/GPU splits, since the cost has more than one local minimum. It minimizes the mean completion time over the measured residuals, or their P95 with `--p95`. A slow network tail therefore lowers the remote share. The remote node is not considered when a local result is predicted sooner than the fastest observed round trip. The 5% minimum gain over the best single device still applies.
 
-Calibration is a snapshot. It is not updated while the connection lasts, so a network that changes mid-session leaves it stale until phase 135.7.
+Without `--learn`, calibration is a snapshot. A network that changes mid-session leaves it stale.
+
+## Online adaptation
+
+`--learn` keeps the contention model current. `NodeLearner` updates one node's model after each workload the scheduler placed there.
+
+- Each device has two corrections of the form `intercept + slope * calibrated time`: one for running alone, one for running with the node's other device. They are never mixed, so contention cannot distort the isolated estimates. Both use the recursive least squares step of the CPU runtime, with older observations fading.
+- One outlier has limited influence. A second in the same direction is treated as a change and counts in full. This covers CPU load, GPU use by other programs and network congestion, which are observed through their effect on time. No utilization counters are read, and the worker protocol does not report any.
+- The residuals become a window of the last 64 tasks, of which those older than 200 workloads expire down to 16. They carry the dispatch and network cost and its variability.
+- A workload that needed recovery teaches nothing, because its times cover several tasks.
+
+An estimate that is never used cannot improve. When a configuration has not run for `--probe-every` workloads, the next workload may run on it. This happens only if it would win at its calibrated speed and its lowest observed network cost. A remote node that can never beat the local GPU is therefore not tried at all. If the trial beats the prediction for the scheduler's choice, the next workload tries it again. The time lost to trials and checkpoints is held to 2% of workload time. A single costly trial can exceed that, and then no more follow until it is paid back.
+
+`NodeEstimate` stores calibration and corrections together, since corrections mean nothing against another calibration. The file is tied to host, devices and thread count, and expires after 24 hours. A restored or reconnected node first runs up to 18 short tasks, because its load and network may have changed. If its devices no longer match, or one fails, it is calibrated again.
 
 ## Worker contract
 

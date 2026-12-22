@@ -75,6 +75,37 @@ inline void print_contention(
               << residual.median << " ms P95=" << residual.p95 << " ms\n";
 }
 
+inline void print_learning(
+    const HeterogeneousRuntime& runtime,
+    bool remote,
+    const char* node
+) {
+    const auto* learner = runtime.learner(remote);
+
+    if (!learner) {
+        return;
+    }
+
+    for (bool gpu : {false, true}) {
+        for (bool shared : {false, true}) {
+            const auto& learned = learner->correction(gpu, shared);
+
+            if (learned.observations() == 0) {
+                continue;
+            }
+
+            const auto change = learned.coefficients();
+
+            std::cout << node << (gpu ? " GPU " : " CPU ")
+                      << (shared ? "with the other device" : "alone")
+                      << ": time = " << change.intercept_ms << " ms + "
+                      << change.slope << " x calibrated, error "
+                      << learned.relative_deviation() * 100.0 << "%, "
+                      << learned.observations() << " observations\n";
+        }
+    }
+}
+
 inline void run_heterogeneous_session(
     ThreadPool& pool,
     const ControllerOptions& options,
@@ -120,7 +151,16 @@ inline void run_heterogeneous_session(
               << "Local GPU: " << runtime.local_gpu().capability.name << '\n';
 
     if (options.contention_aware) {
-        runtime.enable_contention(metric);
+        std::optional<LearningOptions> learning;
+
+        if (options.learn) {
+            learning.emplace();
+            learning->explore_every = options.probe_every;
+            learning->reuse_calibration = !options.recalibrate;
+            learning->reuse_corrections = !options.reset_learning;
+        }
+
+        runtime.enable_contention(metric, learning);
         print_contention(runtime.contention_model(false), "Local");
     }
 
@@ -145,10 +185,13 @@ inline void run_heterogeneous_session(
 
     if (options.compare) {
         run_configuration_comparison(runtime, options, attach);
+        runtime.checkpoint(true);
         return;
     }
 
-    const std::string log_file = options.contention_aware
+    const std::string log_file = options.learn
+        ? "benchmarks/session_heterogeneous_learning_v1.csv"
+        : options.contention_aware
         ? "benchmarks/session_heterogeneous_contention_v1.csv"
         : "benchmarks/session_heterogeneous_v1.csv";
 
@@ -170,7 +213,8 @@ inline void run_heterogeneous_session(
                "local_cpu_ms,local_gpu_ms,local_node_ms,"
                "remote_cpu_ms,remote_gpu_ms,remote_node_ms,"
                "remote_round_trip_ms,recoveries,scheduling_us,"
-               "local_cpu_baseline_ms\n";
+               "local_cpu_baseline_ms"
+            << (options.learn ? ",explored,learning_us\n" : "\n");
     }
 
     const auto session_id =
@@ -184,6 +228,8 @@ inline void run_heterogeneous_session(
 
     std::uint64_t device_totals[4]{};
     std::uint64_t recoveries = 0;
+    std::uint64_t explored = 0;
+    bool checkpoint_due = false;
 
     // Failed reconnects back off, since each can block for the timeout.
     std::uint64_t reconnect_interval = options.probe_every;
@@ -241,10 +287,19 @@ inline void run_heterogeneous_session(
                 : used_remote ? ExecutionMode::REMOTE_ONLY
                               : ExecutionMode::LOCAL_ONLY,
             metrics.predicted_ms, metrics.total_ms,
-            metrics.scheduling_us, 0.0, baseline_ms
+            metrics.scheduling_us, metrics.learning_us, baseline_ms
         });
 
         recoveries += metrics.recoveries;
+        explored += metrics.explored;
+        checkpoint_due |= run % options.checkpoint_every == 0;
+
+        if (checkpoint_due || run == options.runs) {
+            if (const auto ms = runtime.checkpoint(run == options.runs)) {
+                statistics.record_checkpoint(*ms);
+                checkpoint_due = false;
+            }
+        }
 
         log << session_id << ',' << run << ',' << iterations;
 
@@ -262,6 +317,10 @@ inline void run_heterogeneous_session(
 
         if (baseline_ms) {
             log << *baseline_ms;
+        }
+
+        if (options.learn) {
+            log << ',' << metrics.explored << ',' << metrics.learning_us;
         }
 
         log << '\n';
@@ -282,6 +341,12 @@ inline void run_heterogeneous_session(
     }
 
     statistics.print(wall_ms);
+
+    if (options.learn) {
+        std::cout << "\nExplored workloads: " << explored << '\n';
+        print_learning(runtime, false, "Local");
+        print_learning(runtime, true, "Remote");
+    }
 
     const char* names[] = {
         "Local CPU", "Local GPU", "Remote CPU", "Remote GPU"

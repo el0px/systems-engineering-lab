@@ -221,10 +221,11 @@ inline void run_configuration_comparison(
         return Outcome{metrics, forced};
     };
 
-    // What a caller waits for: the scheduling decision plus execution up to
-    // the verified sum, including the network.
+    // The scheduling decision plus execution up to the verified sum, including
+    // the network, and any model update before the next workload can start.
     auto end_to_end = [](const HeterogeneousMetrics& metrics) {
-        return metrics.scheduling_us / 1000.0 + metrics.total_ms;
+        return (metrics.scheduling_us + metrics.learning_us) / 1000.0 +
+               metrics.total_ms;
     };
 
     std::vector<std::size_t> order(configurations.size());

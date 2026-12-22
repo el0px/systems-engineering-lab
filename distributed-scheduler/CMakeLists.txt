@@ -52,6 +52,7 @@ include(CTest)
 if(BUILD_TESTING)
     foreach(name IN ITEMS heterogeneous_executor_test heterogeneous_worker_test
                           heterogeneous_protocol_test heterogeneous_runtime_test
+                          heterogeneous_learning_test
                           contention_model_test
                           runtime_test network_test regression_test)
         add_executable(${name} tests/${name}.cpp)

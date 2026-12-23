@@ -59,6 +59,19 @@ public:
         }
     }
 
+    // Takes over another profile's timings. Availability, node and
+    // communication cost stay.
+    void set_timings(const DeviceProfile& measured) {
+        if (measured.backend() != backend() ||
+            measured.remote_ != remote_) {
+            throw std::invalid_argument("Profile of another device");
+        }
+
+        model_ = measured.model_;
+        selected_ = measured.selected_;
+        envelope_ = measured.envelope_;
+    }
+
     void set_available(bool available) {
         available_ = available;
     }

@@ -337,8 +337,29 @@ private:
         return node;
     }
 
-    // Reuses what is known about this exact node, or calibrates it.
+    // With learning, the calibration replaces the initial profiles, which may
+    // be nominal.
     void prepare_node(bool remote, const std::string& configuration) {
+        measure_node(remote, configuration);
+
+        if (!learning_) {
+            return;
+        }
+
+        for (auto& device : devices_) {
+            const auto& model = nodes_[remote]->model;
+            const auto& measured =
+                profile_backend(device) == ComputeBackend::CPU
+                    ? model.cpu : model.gpu;
+
+            if (device.remote() == remote && measured) {
+                device.set_timings(*measured);
+            }
+        }
+    }
+
+    // Reuses what is known about this exact node, or calibrates it.
+    void measure_node(bool remote, const std::string& configuration) {
         auto& node = nodes_[remote];
 
         if (learning_) {

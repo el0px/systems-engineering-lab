@@ -18,6 +18,9 @@ inline WorkerGpu initialize_local_gpu() {
         std::cerr << "CUDA unavailable: "
                   << error.what() << '\n';
     }
-#endif
     return {{ComputeBackend::CUDA, "CUDA unavailable", 0, 0, false}, {}};
+#else
+    return {{ComputeBackend::CUDA,
+             "none (built without DSCHED_ENABLE_CUDA)", 0, 0, false}, {}};
+#endif
 }

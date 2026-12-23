@@ -6,7 +6,7 @@ The heterogeneous scheduler uses per-device benchmark profiles and model validat
 
 ## Heterogeneous controller
 
-`controller --heterogeneous` reuses the controller's connection, thread pool, workload generator and session statistics, then hands scheduling and execution to `HeterogeneousRuntime`. The default CPU path does not change.
+The controller hands scheduling and execution to `HeterogeneousRuntime` unless `--cpu-only` or `--static` selects the CPU runtime. Both share the connection code, thread pool, workload generator and session statistics.
 
 1. A local GPU must return verified sums before it becomes schedulable. The worker's DEVICE_RESPONSE decides which remote devices are. The median of ten heartbeats becomes the remote communication cost until the next connection.
 2. Device shares map to one contiguous range in the order local CPU, local GPU, remote CPU, remote GPU. Each node receives at most one task, in the form request 9 already defines.
@@ -23,7 +23,7 @@ Completed ranges are kept and only lost ranges run again. A timed-out connection
 
 ## Contention-aware scheduling
 
-`--contention-aware` replaces the isolated profiles with timings taken through the running system. `NodeContentionModel` describes one node, and `schedule_contention_aware` chooses the split. Without the option, `schedule_heterogeneous` works as before.
+`--contention-aware` replaces the isolated profiles with timings taken through the running system. `NodeContentionModel` describes one node, and `schedule_contention_aware` chooses the split. The default mode does the same and then keeps learning. With `--heterogeneous` alone, `schedule_heterogeneous` works from the isolated profiles.
 
 At startup, and again whenever a worker attaches, each node runs CPU-only, GPU-only and concurrent tasks through the path real workloads take. Three things are fitted:
 
@@ -33,11 +33,11 @@ At startup, and again whenever a worker attaches, each node runs CPU-only, GPU-o
 
 The scheduler enumerates node and CPU/GPU splits, since the cost has more than one local minimum. It minimizes the mean completion time over the measured residuals, or their P95 with `--p95`. A slow network tail therefore lowers the remote share. The remote node is not considered when a local result is predicted sooner than the fastest observed round trip. The 5% minimum gain over the best single device still applies.
 
-Without `--learn`, calibration is a snapshot. A network that changes mid-session leaves it stale.
+With `--contention-aware` alone, calibration is a snapshot. A network that changes mid-session leaves it stale.
 
 ## Online adaptation
 
-`--learn` keeps the contention model current. `NodeLearner` updates one node's model after each workload the scheduler placed there.
+This is the default, also available as `--learn`. It keeps the contention model current. It starts from nominal device profiles, which calibration replaces before the first decision, so no benchmark CSVs are read. `NodeLearner` updates one node's model after each workload the scheduler placed there.
 
 - Each device has two corrections of the form `intercept + slope * calibrated time`: one for running alone, one for running with the node's other device. They are never mixed, so contention cannot distort the isolated estimates. Both use the recursive least squares step of the CPU runtime, with older observations fading.
 - One outlier has limited influence. A second in the same direction is treated as a change and counts in full. This covers CPU load, GPU use by other programs and network congestion, which are observed through their effect on time. No utilization counters are read, and the worker protocol does not report any.

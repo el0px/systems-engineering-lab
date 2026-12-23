@@ -1,7 +1,7 @@
 // Drives the real runtime against a scripted worker over a socket pair. GPUs
 // here are simulated: this checks control flow and correctness, not speed.
 #include "configuration_comparison.hpp"
-#include "heterogeneous_runtime.hpp"
+#include "heterogeneous_session.hpp"
 #include "runtime_options.hpp"
 
 #include <algorithm>
@@ -376,41 +376,63 @@ int main() try {
         require(gpu_runs(20) >= 18, "Recovered GPU not rediscovered");
     }
 
-    {   // The CPU runtime stays the default.
-        char name[] = "controller", flag[] = "--heterogeneous",
-             other[] = "--static";
-        char* argv[] = {name, flag, other};
-        require(!parse_options(1, argv).heterogeneous, "Default changed");
-        require(parse_options(2, argv).heterogeneous, "Flag ignored");
-        bool rejected = false;
-        try { parse_options(3, argv); }
-        catch (const std::invalid_argument&) { rejected = true; }
-        require(rejected, "Conflicting options accepted");
-        char compare[] = "--compare";
-        char* alone[] = {name, compare};
-        rejected = false;
-        try { parse_options(2, alone); }
-        catch (const std::invalid_argument&) { rejected = true; }
-        require(rejected, "--compare accepted without --heterogeneous");
-        char contention[] = "--contention-aware";
-        char* with[] = {name, flag, contention};
-        char* without[] = {name, contention};
-        require(!parse_options(2, argv).contention_aware &&
-                parse_options(3, with).contention_aware, "Contention flag");
-        rejected = false;
-        try { parse_options(2, without); }
-        catch (const std::invalid_argument&) { rejected = true; }
-        require(rejected, "Contention accepted without --heterogeneous");
-        char learn[] = "--learn", reset[] = "--reset-learning";
-        char* learning[] = {name, flag, learn, reset};
-        const auto parsed = parse_options(4, learning);
-        require(parsed.learn && parsed.contention_aware &&
-                parsed.reset_learning, "Learning flags");
-        char* reset_only[] = {name, flag, reset};
-        rejected = false;
-        try { parse_options(3, reset_only); }
-        catch (const std::invalid_argument&) { rejected = true; }
-        require(rejected, "Reset accepted without --learn");
+    {   // Nominal profiles are replaced by measurements before any decision.
+        const auto directory = std::filesystem::temp_directory_path() /
+            ("dsched_nominal_" + std::to_string(::getpid()));
+        LearningOptions options;
+        options.directory = directory.string();
+        HeterogeneousRuntime runtime(
+            pool, simulated_gpu(B::CUDA), nominal_device_profiles());
+        runtime.enable_contention(TimingMetric::MEDIAN, options);
+        ScriptedWorker worker(Fault::NONE);
+        runtime.attach_worker(worker.fd());
+        for (const auto& device : runtime.devices())
+            require(device.available() && device.points().size() == 7,
+                    "Device not measured");
+        runtime.execute(n);
+        runtime.detach_worker("test");
+        std::filesystem::remove_all(directory);
+    }
+
+    {   // Which runtime each set of flags selects.
+        auto parse = [](std::vector<std::string> flags) {
+            flags.insert(flags.begin(), "controller");
+            std::vector<char*> argv;
+            for (auto& flag : flags) argv.push_back(flag.data());
+            return parse_options(static_cast<int>(argv.size()), argv.data());
+        };
+        auto rejects = [&](const std::vector<std::string>& flags) {
+            try { parse(flags); }
+            catch (const std::invalid_argument&) { return true; }
+            return false;
+        };
+        auto mode = [&](const std::vector<std::string>& flags) {
+            const auto o = parse(flags);
+            require(o.cpu_only != o.heterogeneous, "Ambiguous runtime");
+            return o.cpu_only ? 0 : o.learn ? 3 : o.contention_aware ? 2 : 1;
+        };
+        require(mode({}) == 3 && mode({"1000", "2", "--mixed"}) == 3 &&
+                mode({"--learn"}) == 3 && mode({"--compare"}) == 3 &&
+                mode({"--recalibrate"}) == 3 &&
+                mode({"--reset-learning"}) == 3 &&
+                mode({"--heterogeneous", "--learn"}) == 3, "Default mode");
+        require(mode({"--contention-aware"}) == 2 &&
+                mode({"--heterogeneous", "--contention-aware"}) == 2 &&
+                mode({"--heterogeneous"}) == 1 &&
+                mode({"--heterogeneous", "--compare"}) == 1, "Fixed modes");
+        require(mode({"--cpu-only"}) == 0 && mode({"--static"}) == 0 &&
+                mode({"--cpu-only", "--static"}) == 0 &&
+                mode({"--cpu-only", "--recalibrate"}) == 0 &&
+                mode({"--cpu-only", "--reset-learning"}) == 0, "CPU mode");
+        require(rejects({"--cpu-only", "--heterogeneous"}) &&
+                rejects({"--cpu-only", "--learn"}) &&
+                rejects({"--cpu-only", "--compare"}) &&
+                rejects({"--heterogeneous", "--static"}) &&
+                rejects({"--learn", "--static"}) &&
+                rejects({"--heterogeneous", "--reset-learning"}) &&
+                rejects({"--contention-aware", "--recalibrate"}) &&
+                rejects({"--compare", "--benchmark"}),
+                "Conflicting options accepted");
     }
 
     std::cout << "Heterogeneous runtime checks passed (simulated GPUs)\n";

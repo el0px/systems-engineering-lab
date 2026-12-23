@@ -19,6 +19,8 @@ struct ControllerOptions {
     bool recalibrate = false;
     bool reset_learning = false;
     bool mixed = false;
+    // Neither set by the user: heterogeneous with learning.
+    bool cpu_only = false;
     bool heterogeneous = false;
     bool compare = false;
     bool contention_aware = false;
@@ -113,6 +115,9 @@ inline ControllerOptions parse_options(
         } else if (flag == "--mixed") {
             options.mixed = true;
 
+        } else if (flag == "--cpu-only") {
+            options.cpu_only = true;
+
         } else if (flag == "--heterogeneous") {
             options.heterogeneous = true;
 
@@ -167,11 +172,34 @@ inline ControllerOptions parse_options(
         );
     }
 
-    if (options.contention_aware && !options.heterogeneous) {
+    if (options.cpu_only &&
+        (options.heterogeneous ||
+         options.contention_aware ||
+         options.compare)) {
+
         throw std::invalid_argument(
-            "--contention-aware and --learn require "
-            "--heterogeneous"
+            "--cpu-only cannot be combined with "
+            "--heterogeneous, --contention-aware, "
+            "--learn or --compare"
         );
+    }
+
+    // Static scheduling exists only in the CPU runtime.
+    if (options.static_mode && !options.heterogeneous &&
+        !options.contention_aware && !options.compare) {
+        options.cpu_only = true;
+    }
+
+    // --heterogeneous or --contention-aware on their own
+    // select the variants that do not learn.
+    if (!options.cpu_only) {
+        if (!options.heterogeneous &&
+            !options.contention_aware) {
+            options.learn = true;
+            options.contention_aware = true;
+        }
+
+        options.heterogeneous = true;
     }
 
     // Without --learn, heterogeneous mode has no saved
@@ -183,18 +211,14 @@ inline ControllerOptions parse_options(
            options.reset_learning)))) {
 
         throw std::invalid_argument(
-            "--heterogeneous cannot be combined with "
-            "--static, and needs --learn for "
-            "--recalibrate or --reset-learning"
+            "--static needs --cpu-only. --recalibrate and "
+            "--reset-learning need --cpu-only or --learn"
         );
     }
 
-    if (options.compare &&
-        (!options.heterogeneous || options.benchmark)) {
-
+    if (options.compare && options.benchmark) {
         throw std::invalid_argument(
-            "--compare needs --heterogeneous and "
-            "replaces --benchmark"
+            "--compare replaces --benchmark"
         );
     }
 

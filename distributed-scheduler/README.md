@@ -1,6 +1,6 @@
 # Distributed scheduler
 
-C++20 lab for scheduling inclusive integer sums across two Linux nodes. By default the controller runs the adaptive CPU runtime. With `--heterogeneous` it schedules across the local CPU, a local CUDA GPU, the remote CPU and a remote OpenCL GPU, and uses only the devices predicted to help.
+C++20 lab for scheduling inclusive integer sums across two Linux nodes. The controller finds the local CPU, a local CUDA GPU, the remote CPU and a remote OpenCL GPU, measures them, and splits each workload over the devices predicted to help. It verifies every result and learns from every run. `--cpu-only` selects the earlier runtime that uses the two CPUs.
 
 ## Build on Linux or WSL
 
@@ -39,46 +39,61 @@ export DSCHED_WORKER_HOST
 ```
 
 The default address is 127.0.0.1. The flag fails the test if OpenCL fell back to CPU.
-For the earlier CPU-only adaptive workload loop run
+For the earlier CPU-only adaptive workload loop, which needs a running worker, run
 
 ```bash
-./build/controller 1000000000 16 --runs 1000 --mixed --checkpoint-every 100 --probe-every 25
+./build/controller 1000000000 16 --cpu-only --runs 1000 --mixed --checkpoint-every 100 --probe-every 25
 ```
 
-## Heterogeneous controller
-
-This mode schedules from measured device profiles, so collect or point to the CSVs described under Benchmark data first. The profiles must match the hardware and thread counts in use. Only the local CPU profile is mandatory. A device without a profile is left out. CUDA support needs nvcc on the PATH.
+## Run workloads
 
 ```bash
 cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DDSCHED_ENABLE_CUDA=ON
 cmake --build build-cuda --target controller -j4
-./build-cuda/controller 1000000000 16 --heterogeneous --runs 200 --mixed --benchmark
+./build-cuda/controller 1000000000
+./build-cuda/controller 1000000000 16 --runs 200 --mixed --benchmark
 ```
 
-The session continues on local devices if the worker is missing or fails. `--probe-every` sets how many workloads pass before a lost worker is retried, and 0 disables retries. `--p95` schedules from P95 instead of median timings. `--checkpoint-every` only matters with `--learn`. `--benchmark` compares against the local CPU pool, not the fastest single device. Each workload is appended to `benchmarks/session_heterogeneous_v1.csv`.
+The arguments are the workload size, up to one billion, and the number of local CPU threads. No benchmark files are needed. CUDA support needs nvcc on the PATH. Without a CUDA GPU use the plain build above.
 
-Add `--contention-aware` to schedule from timings measured on the running nodes at startup. This accounts for CPU/GPU contention, dispatch cost and network variability. It took about three seconds here, so it suits long sessions where no single device dominates. The device CSVs are still required. These workloads are logged to `benchmarks/session_heterogeneous_contention_v1.csv`.
+| Missing | What happens |
+|---|---|
+| CUDA support or GPU | The GPU is listed as unavailable and the other devices are used |
+| Worker, at the start or later | The session says so, continues on local devices and retries every `--probe-every` workloads |
+| OpenCL on the worker | Its CPU is still used |
 
-Add `--learn` to keep refining those timings from every completed workload. It includes `--contention-aware`. The calibration and everything learned are stored per node in `models/`, so later sessions start with a short refresh instead of a calibration, for up to 24 hours.
+The first session calibrates each node, about three seconds with the lab's two machines. The calibration and everything learned are stored per node in `models/`, so later sessions start with a short refresh instead, for up to 24 hours. Files are relative to the current directory. Those in `models/` contain host names, so keep them private.
 
-| Option | Effect with `--learn` |
+| Option | Effect |
 |---|---|
 | `--probe-every N` | A device configuration unused for N workloads may be tried on a real one. Also the retry interval for a lost worker. 0 disables both |
 | `--checkpoint-every N` | Save every N workloads, later if saving would cost too much. Always saves at the end |
 | `--reset-learning` | Keep the calibration, drop the learned corrections |
 | `--recalibrate` | Ignore everything saved |
+| `--p95` | Schedule for P95 instead of mean completion time |
+| `--benchmark` | Also time the local CPU pool on each workload. This is not the fastest single device. For that use `--compare` |
 
-Workloads are logged to `benchmarks/session_heterogeneous_learning_v1.csv`. The files in `models/` contain host names, so keep them private.
+Workloads are logged to `benchmarks/session_heterogeneous_learning_v1.csv`.
+
+Other modes, mainly for comparison:
+
+| Option | Scheduling |
+|---|---|
+| `--contention-aware` | Calibrates at every start and does not learn. Needs the device CSVs described under Benchmark data |
+| `--heterogeneous` | Uses only the isolated timings in the device CSVs. Without `--learn` or `--contention-aware`, it neither calibrates nor learns |
+| `--cpu-only` | Earlier runtime with the two CPUs. Learns, and requires a worker. `--static` turns its learning off |
+
+The CSVs must match the hardware and thread counts in use. Only the local CPU file is mandatory, and a device without one is left out.
 
 ## Compare device configurations
 
 `--compare` runs ten configurations on every workload of one sequence: each device alone, each node's CPU and GPU together, both CPUs, both GPUs, all four devices, and the scheduler's own choice.
 
 ```bash
-./build-cuda/controller 1000000000 16 --heterogeneous --compare --runs 500 --mixed
+./build-cuda/controller 1000000000 16 --compare --runs 500 --mixed
 ```
 
-Configurations that need a missing device are skipped and named. Add `--contention-aware` or `--learn` to use that scheduler for the split and for the adaptive choice. Learning only uses the adaptive runs. The order is reshuffled for each workload, and ten unrecorded warmup workloads come first. Reported times are end to end: the scheduling decision, dispatch, network and execution up to the verified sum, plus any model update. Startup is printed separately.
+Configurations that need a missing device are skipped and named. The default scheduler also makes the splits. Add `--heterogeneous` or `--contention-aware` to compare with those modes instead. Learning only uses the adaptive runs. The order is reshuffled for each workload, and ten unrecorded warmup workloads come first. Reported times are end to end: the scheduling decision, dispatch, network and execution up to the verified sum, plus any model update. Startup is printed separately.
 
 The multi-device configurations always use every device they name. The scheduler chooses the shares if its best split already does so. Otherwise shares follow predicted throughput, and the run is counted as forced. If a device or the worker fails, that workload is left out of the summary for every configuration and counted as discarded. Every run is appended to `benchmarks/comparison_v1.csv`.
 

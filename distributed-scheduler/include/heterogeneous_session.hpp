@@ -59,6 +59,27 @@ inline std::vector<DeviceProfile> load_device_profiles(
     return devices;
 }
 
+// Stand-ins for the four possible devices. Learning calibrates every device it
+// finds before the first decision, so no benchmark files are needed and these
+// timings are never used for one.
+inline std::vector<DeviceProfile> nominal_device_profiles() {
+    const std::vector<PerformancePoint> points = {
+        {1000000, 1.0}, {1000000000, 1000.0}};
+    std::vector<DeviceProfile> devices;
+
+    auto add = [&](const char* name, ComputeBackend backend, bool remote) {
+        devices.emplace_back(
+            DevicePerformanceModel(name, backend_name(backend), points),
+            PredictionModel::PIECEWISE, remote);
+    };
+
+    add("Local CPU", ComputeBackend::CPU, false);
+    add("Remote CPU", ComputeBackend::CPU, true);
+    add("Remote OpenCL GPU", ComputeBackend::OPENCL, true);
+    add("Local CUDA GPU", ComputeBackend::CUDA, false);
+    return devices;
+}
+
 inline void print_contention(
     const NodeContentionModel* model,
     const char* node
@@ -123,7 +144,9 @@ inline void run_heterogeneous_session(
         ? TimingMetric::P95 : TimingMetric::MEDIAN;
 
     HeterogeneousRuntime runtime(
-        pool, initialize_local_gpu(), load_device_profiles(metric));
+        pool, initialize_local_gpu(),
+        options.learn ? nominal_device_profiles()
+                      : load_device_profiles(metric));
 
     auto attach = [&] {
         try {
@@ -141,7 +164,9 @@ inline void run_heterogeneous_session(
             return true;
         } catch (const std::exception& error) {
             std::cerr << "Continuing without the worker: "
-                      << error.what() << '\n';
+                      << error.what()
+                      << ". Set DSCHED_WORKER_HOST to the address of a "
+                         "running worker to use it.\n";
             return false;
         }
     };
@@ -326,7 +351,8 @@ inline void run_heterogeneous_session(
         log << '\n';
 
         if (run % 100 == 0 || run == options.runs) {
-            std::cout << "[" << run << "/" << options.runs << "] actual="
+            std::cout << "[" << run << "/" << options.runs << "] sum="
+                      << metrics.result << " (verified) | actual="
                       << metrics.total_ms << " ms | predicted="
                       << metrics.predicted_ms << " ms\n";
         }

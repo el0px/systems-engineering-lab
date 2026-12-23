@@ -95,6 +95,8 @@ All 31 CPU test programs passed on the merged code. Ordinary desktop programs we
 
 ## Phase 135.7 evidence
 
+The measurements below used `--heterogeneous --learn`, which has since become the default. Commands quoted for earlier phases still select the modes they used, except that the CPU runtime now needs `--cpu-only`.
+
 Simulated: `heterogeneous_learning_test` checks separation of isolated and concurrent estimates, stalls, congestion, expiry and persistence on synthetic timings. In its closed loop, where the local CPU drops to half speed or the remote GPU becomes busy, the learned schedule stayed close to or ahead of one recalibrated for the new conditions. `heterogeneous_runtime_test` covers saved state, returning and broken workers, and a simulated GPU that becomes busy and recovers.
 
 Physical, every sum verified. Speeds are the local CPU's total time divided by the scheduler's, on the same workloads, including scheduling and learning but not setup. In all but the RTX 5070 tests, CUDA was hidden.
@@ -130,7 +132,9 @@ With the RTX 5070:
 
 Worker loss: a relay cut the connection mid-session and accepted new ones again two seconds later. With `--contention-aware` a range in progress was lost and recovered. With `--learn` the remote node was idle at the time, so the loss was noticed about 400 workloads later, on its next use. That range was recovered, the worker reconnected, and it received work again. Both sessions finished all 700 workloads.
 
-All 32 CPU test programs passed, four of them also with address and undefined-behavior sanitizers. The OpenCL worker integration test and the default CPU runtime passed against the physical worker.
+Default mode, checked with no options and no benchmark CSVs. With both machines it found all four devices, calibrated in 3.7 s and ran one billion iterations on the RTX 5070 in 0.72 ms. The next session started in 0.39 s. A build without CUDA and without a worker reported both, then finished on the local CPU.
+
+All 32 CPU test programs passed, four of them also with address and undefined-behavior sanitizers. The OpenCL worker integration test and the CPU-only runtime passed against the physical worker.
 
 ## Review and next action
 
